@@ -1,0 +1,55 @@
+[package]
+name = "websnob"
+version = "0.1.0"
+edition = "2024"
+description = "A Rust CRUD framework optimized for fast tests: sync handlers, real-database integration tests, minimal JavaScript."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["web", "framework", "crud", "axum", "diesel"]
+categories = ["web-programming::http-server"]
+
+[dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+axum = "0.8.9"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "time", "sync"] }
+tracing = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_qs = "1.1"
+form_urlencoded = "1"
+garde = { version = "0.22", features = ["derive"] }
+diesel = { version = "2.2", features = ["postgres", "chrono"] }
+deadpool = { version = "0.12", features = ["managed", "rt_tokio_1"] }
+bcrypt = "0.17"
+rand = "0.9"
+hex = "0.4"
+axum-extra = { version = "0.10", features = ["cookie"] }
+time = "0.3"
+regex = "1"
+walkdir = "2"
+tera = "1"
+include_dir = { version = "0.7", features = ["glob"] }
+tower = { version = "0.4", features = ["util"] }
+tower-http = { version = "0.6.8", features = ["catch-panic", "cors", "fs", "request-id", "set-header", "trace"] }
+http-body-util = "0.1"
+websnob_cli = { version = "0.1.0", path = "../websnob_cli", default-features = false }
+toml = "1.1.2"
+pagesnob = { version = "0.1.0", path = "../pagesnob" }
+websnob_macros = { version = "0.1.0", path = "../websnob_macros" }
+hmac = "0.12"
+sha2 = "0.10"
+base64 = "0.22"
+sentry = { version = "0.49", features = ["tower-http", "tower-axum-matched-path", "tracing"], optional = true }
+sentry-tracing = { version = "0.49", optional = true }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "fmt", "env-filter", "ansi"] }
+ctor = "0.4"
+openssl = { version = "0.10", features = ["vendored"], optional = true }
+pq-sys = { version = "0.7", features = ["bundled"], optional = true }
+
+[features]
+default = ["sentry", "static-libpq"]
+# Monitoring backends (see `monitoring_backend`); enable exactly one.
+sentry = ["dep:sentry", "dep:sentry-tracing"]
+# libpq and OpenSSL compiled in, so release binaries for the musl server target are static.
+static-libpq = ["dep:openssl", "dep:pq-sys"]

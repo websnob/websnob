@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <div class="hero min-h-[50vh]">
+    <div class="hero-content text-center">
+      <div class="max-w-md">
+        <h1 class="text-4xl font-bold">Welcome to {{ app_name }}</h1>
+        <p class="py-6">A websnob app: start from the items, then make it your own.</p>
+        {% if current_user %}
+        <a href="/items" class="btn btn-primary">Items</a>
+        {% else %}
+        <a href="/session/new" class="btn btn-primary">Sign in</a>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+{% endblock %}

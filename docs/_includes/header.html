@@ -1,0 +1,10 @@
+<header class="site-header">
+  <div class="wrap">
+    <a class="logo" href="{{ '/' | relative_url }}">{% unless page.url == "/" %}<img src="{{ '/assets/websnob.png' | relative_url }}" alt="" width="44" height="44">{% endunless %}<span class="logo-text">web<span>snob</span></span></a>
+    <nav class="nav">
+      <a href="{{ '/guides/' | relative_url }}"{% if page.url == '/guides/' %} aria-current="page"{% endif %}>Guides</a>
+      <a href="{{ '/guides/getting-started.html' | relative_url }}"{% if page.url == '/guides/getting-started.html' %} aria-current="page"{% endif %}>Getting Started</a>
+      <a href="{{ site.github_url }}">GitHub</a>
+    </nav>
+  </div>
+</header>

@@ -1,0 +1,5 @@
+# Settings for the `websnob` CLI (websnob_cli/README.md): the SSH login that infrastructure/terraform.tf sets up.
+
+[server]
+user = "azureuser"
+ssh_key = "~/.ssh/id_ed25519"

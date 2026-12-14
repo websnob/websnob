@@ -1,0 +1,5 @@
+
+# Third-party bundles. Tracked in git (they ship to prod via
+# infrastructure_scripts/copy-static), but minified single-line files, so keep
+# them out of search results.
+static/vendor/

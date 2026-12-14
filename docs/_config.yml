@@ -1,0 +1,15 @@
+title: Websnob
+description: A Rust CRUD framework optimized for fast feedback.
+# Set to "/<repo-name>" if served as a project site rather than <org>.github.io.
+baseurl: "/websnob"
+github_url: https://github.com/websnob/websnob
+markdown: kramdown
+kramdown:
+  input: GFM
+exclude:
+  - README.md
+  - Gemfile
+  - Gemfile.lock
+  - vendor
+  - .bundle
+  - .jekyll-cache

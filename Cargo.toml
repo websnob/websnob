@@ -1,0 +1,8 @@
+[workspace]
+members = ["pagesnob", "websnob", "websnob_macros", "websnob_build", "websnob_cli", "demo", "demo_models"]
+resolver = "3"
+
+# Speed up linking by not including variable inspection debugger info
+# No difference on my machine, but potentially in the github workspace
+[profile.dev]
+debug = "line-tables-only"

@@ -1,0 +1,35 @@
+services:
+  demo_prod:
+    image: debian:bookworm-slim
+    init: true
+    restart: always
+    working_dir: /app
+    command: ["/app/server"]
+    environment:
+      - WEBSNOB_ENV=prod
+    volumes:
+      - /opt/myapp/demo:/app/server:ro
+      - /opt/myapp/secrets.encrypted:/app/secrets.encrypted:ro
+      - /opt/myapp/MASTER_KEY:/app/MASTER_KEY:ro
+      - /opt/myapp/static:/app/static:ro
+      - /etc/ssl/certs:/etc/ssl/certs:ro
+    networks:
+      - app_network
+
+  caddy:
+    image: caddy:2-alpine
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /opt/myapp/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    networks:
+      - app_network
+
+networks:
+  app_network:
+
+volumes:
+  caddy_data:

@@ -1,0 +1,29 @@
+[package]
+name = "websnob_cli"
+version = "0.1.0"
+edition = "2024"
+description = "The websnob command: create, run, migrate, manage secrets for and deploy websnob applications."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["websnob", "cli", "deploy", "secrets"]
+categories = ["command-line-utilities", "web-programming"]
+
+[[bin]]
+name = "websnob"
+path = "src/main.rs"
+
+[features]
+default = ["template"]
+# Embeds the workspace's demo app for `websnob new`; apps that only read secrets leave it off.
+template = []
+
+[dependencies]
+aes-gcm = "0.10"
+base64 = "0.22"
+chrono = "0.4"
+clap = { version = "4", features = ["derive", "env"] }
+hex = "0.4"
+inquire = "0.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.1.2"

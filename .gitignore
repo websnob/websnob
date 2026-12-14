@@ -1,0 +1,15 @@
+/target
+.DS_Store
+.claude/
+# The key for the committed secrets.encrypted; shared out of band. See README.md.
+MASTER_KEY
+# Each checkout makes the demo's own with `websnob --project demo secrets init`.
+demo/secrets.encrypted
+# Replaced by the secrets system; kept so a stray .env can never be committed.
+.env
+/exports/
+# Every app's infrastructure: secrets in tfvars and local Terraform state stay out of git.
+*/infrastructure/terraform.tfvars
+*/infrastructure/terraform.tfstate*
+*/infrastructure/.terraform.tfstate.lock.info
+*/infrastructure/.terraform/

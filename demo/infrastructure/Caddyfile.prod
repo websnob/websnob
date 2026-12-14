@@ -1,0 +1,4 @@
+# Replace example.com with the app's domain, and set DOMAIN to it in the [prod] secrets.
+example.com {
+    reverse_proxy demo_prod:3000
+}

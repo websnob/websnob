@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+
+{% block nav %}{% set_global active_nav = "items" %}{% endblock %}
+{% block title %}Edit Item - {{ app_name }}{% endblock %}
+
+{% block content %}
+  <h1 class="text-2xl font-bold mb-4">Edit Item</h1>
+
+  <form data-method="PUT" action="/items/{{ item.id }}" class="max-w-md space-y-4">
+    <div class="form-control">
+      <label class="label" for="name">Name</label>
+      <input type="text" id="name" name="name" value="{{ item.name }}" class="input input-bordered w-full" required minlength="1" maxlength="50">
+      <span class="label text-error text-xs hidden" id="name-error"></span>
+    </div>
+    <div class="form-control">
+      <label class="label" for="valid_since">Valid Since</label>
+      <input type="date" id="valid_since" name="valid_since" value="{{ item.valid_since | date(format='%Y-%m-%d') }}" class="input input-bordered w-full" required>
+      <span class="label text-error text-xs hidden" id="valid_since-error"></span>
+    </div>
+    <div class="form-control">
+      <label class="label" for="valid_until">Valid Until</label>
+      <input type="date" id="valid_until" name="valid_until" value="{{ item.valid_until | date(format='%Y-%m-%d') }}" class="input input-bordered w-full" required>
+      <span class="label text-error text-xs hidden" id="valid_until-error"></span>
+    </div>
+    <div class="flex gap-2">
+      <button type="submit" class="btn btn-primary">Update</button>
+      <a href="/items" class="btn btn-ghost">Cancel</a>
+    </div>
+  </form>
+{% endblock %}

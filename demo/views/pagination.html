@@ -1,0 +1,52 @@
+{% if pagination.total_pages > 1 %}
+<div class="flex justify-center mt-4">
+  <div class="join">
+    {% if pagination.page > 1 %}
+      <a href="{{ base_path }}?{{ page_query }}page={{ pagination.page - 1 }}" class="join-item btn">&laquo;</a>
+    {% else %}
+      <button class="join-item btn btn-disabled">&laquo;</button>
+    {% endif %}
+
+    {% if pagination.page == 1 %}
+      <a href="{{ base_path }}?{{ page_query }}page=1" class="join-item btn btn-active">1</a>
+    {% else %}
+      <a href="{{ base_path }}?{{ page_query }}page=1" class="join-item btn">1</a>
+    {% endif %}
+
+    {% set window_start = pagination.page - 2 %}
+    {% if window_start < 2 %}{% set window_start = 2 %}{% endif %}
+    {% set window_end = pagination.page + 2 %}
+    {% if window_end > pagination.total_pages - 1 %}{% set window_end = pagination.total_pages - 1 %}{% endif %}
+
+    {% if window_start > 2 %}
+      <button class="join-item btn btn-disabled bg-gray-50 text-black">…</button>
+    {% endif %}
+
+    {% for p in range(start=window_start, end=window_end + 1) %}
+      {% if p == pagination.page %}
+        <a href="{{ base_path }}?{{ page_query }}page={{ p }}" class="join-item btn btn-active">{{ p }}</a>
+      {% else %}
+        <a href="{{ base_path }}?{{ page_query }}page={{ p }}" class="join-item btn">{{ p }}</a>
+      {% endif %}
+    {% endfor %}
+
+    {% if window_end < pagination.total_pages - 1 %}
+      <button class="join-item btn btn-disabled bg-gray-50 text-black">…</button>
+    {% endif %}
+
+    {% if pagination.total_pages > 1 %}
+      {% if pagination.page == pagination.total_pages %}
+        <a href="{{ base_path }}?{{ page_query }}page={{ pagination.total_pages }}" class="join-item btn btn-active">{{ pagination.total_pages }}</a>
+      {% else %}
+        <a href="{{ base_path }}?{{ page_query }}page={{ pagination.total_pages }}" class="join-item btn">{{ pagination.total_pages }}</a>
+      {% endif %}
+    {% endif %}
+
+    {% if pagination.page < pagination.total_pages %}
+      <a href="{{ base_path }}?{{ page_query }}page={{ pagination.page + 1 }}" class="join-item btn">&raquo;</a>
+    {% else %}
+      <button class="join-item btn btn-disabled">&raquo;</button>
+    {% endif %}
+  </div>
+</div>
+{% endif %}

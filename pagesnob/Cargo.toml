@@ -1,0 +1,12 @@
+[package]
+name = "pagesnob"
+version = "0.1.0"
+edition = "2024"
+description = "A headless test browser for websnob apps: fill forms, click buttons, follow redirects and validate HTML without a real browser."
+license = "MIT OR Apache-2.0"
+keywords = ["testing", "html", "websnob"]
+categories = ["development-tools::testing", "web-programming"]
+
+[dependencies]
+http = "1"
+serde_json = "1"

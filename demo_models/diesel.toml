@@ -1,0 +1,3 @@
+# For `diesel print-schema --config-file demo_models/diesel.toml > demo_models/src/schema.rs`.
+[print_schema]
+import_types = ["diesel::sql_types::*"]

@@ -1,0 +1,10 @@
+[package]
+name = "websnob_build"
+version = "0.1.0"
+edition = "2024"
+description = "Build-script helpers for websnob apps."
+license = "MIT OR Apache-2.0"
+keywords = ["websnob", "build"]
+categories = ["web-programming"]
+
+[dependencies]

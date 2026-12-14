@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+
+{% block nav %}{% set_global active_nav = "items" %}{% endblock %}
+{% block title %}Items - {{ app_name }}{% endblock %}
+
+{% block content %}
+  <div class="flex justify-between items-center mb-4">
+    <h1 class="text-2xl font-bold">Items</h1>
+    <a href="/items/new" class="btn btn-primary btn-sm">New Item</a>
+  </div>
+
+  <form method="GET" action="/items" class="mt-4">
+    <div class="flex gap-2">
+      <input type="hidden" name="sort" value="{{ sort }}" />
+      <input type="hidden" name="desc" value="{{ desc }}" />
+      <input type="text" name="search" value="{{ search }}" placeholder="Search..." class="input input-bordered input-sm" />
+      <button type="submit" class="btn btn-sm text-gray-400">Search</button>
+    </div>
+  </form>
+
+  <div class="overflow-x-auto">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>
+            <a href="/items?sort=id&desc={{ not desc }}&search={{ search }}">ID
+              {% if sort == "id" %}
+                {% if desc %}
+                  <span class="text-lg">▾</span>
+                {% else %}
+                  <span class="text-lg">▴</span>
+                {% endif %}
+              {% endif %}
+            </a>
+          </th>
+          <th>
+            <a href="/items?sort=name&desc={{ not desc }}&search={{ search }}">Name
+              {% if sort == "name" %}
+                {% if desc %}
+                  <span class="text-lg">▾</span>
+                {% else %}
+                  <span class="text-lg">▴</span>
+                {% endif %}
+              {% endif %}
+            </a>
+          </th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in items %}
+        <tr>
+          <td>{{ item.id }}</td>
+          <td>{{ item.name }}</td>
+          <td class="flex gap-2 justify-end">
+            <a href="/items/{{ item.id }}/edit" class="btn btn-ghost btn-xs">Edit</a>
+            <form data-method="DELETE" action="/items/{{ item.id }}">
+              <button type="submit" class="btn btn-error btn-xs">Delete</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+        {% if not items %}
+        <tr>
+          <td colspan="3" class="text-center text-gray-500">No items found.</td>
+        </tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+
+  {% include "pagination.html" %}
+{% endblock %}

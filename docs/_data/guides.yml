@@ -1,0 +1,135 @@
+- section: Start here
+  guides:
+    - title: Getting Started
+      url: /guides/getting-started.html
+      description: "Build your first Websnob application, from an empty folder to a tested CRUD resource."
+    - title: Anatomy of an App
+      url: /guides/anatomy.html
+      description: "What each file in a new app is for, and how a request travels through it."
+    - title: Installing Websnob
+      url: /guides/installing.html
+      description: "Install Rust, PostgreSQL and the Websnob tools, and check that everything works."
+    - title: The Websnob Way
+      url: /guides/the-websnob-way.html
+      description: "The ideas behind Websnob, and the trade-offs it makes on purpose."
+    - title: Websnob Compared
+      url: /guides/comparison.html
+      description: "How Websnob differs from Loco, Rwf and Laravel for Rust."
+- section: Models
+  guides:
+    - title: Models and Diesel
+      url: /guides/models.html
+      description: "Define models, and read and write them with Diesel."
+    - title: Migrations
+      url: /guides/migrations.html
+      description: "Change your schema with plain SQL migrations, and keep schema files in step."
+    - title: Validations
+      url: /guides/validations.html
+      description: "Validate in the database first, add garde rules where they help, and return 422s."
+    - title: Associations
+      url: /guides/associations.html
+      description: "Join related tables, and save a parent's child records from one form."
+    - title: Querying
+      url: /guides/querying.html
+      description: "Filter, search, sort and paginate, and keep queries fast on large tables."
+    - title: Seed Data
+      url: /guides/seeds.html
+      description: "Fill the development, test and production databases with the records they need."
+- section: Views
+  guides:
+    - title: Templates and Layouts
+      url: /guides/templates.html
+      description: "Render pages with Tera templates, layouts and partials."
+    - title: Forms
+      url: /guides/forms.html
+      description: "Build forms, send any HTTP method, and receive dates, checkboxes and nested fields."
+    - title: Flash Messages and Redirects
+      url: /guides/flash-and-redirects.html
+      description: "Answer writes with a redirect and a flash message."
+    - title: Error Pages
+      url: /guides/error-pages.html
+      description: "Show your own page for a 404, a 500 and other errors."
+    - title: Frontend Without a Framework
+      url: /guides/frontend.html
+      description: "How websnob.js handles navigation, and where your own JavaScript goes."
+- section: Controllers
+  guides:
+    - title: Routing and Resources
+      url: /guides/routing.html
+      description: "Map URLs to handlers with resources and the seven standard actions."
+    - title: Handlers
+      url: /guides/handlers.html
+      description: "Write synchronous handlers, use extractors, and return errors."
+    - title: Authentication
+      url: /guides/authentication.html
+      description: "Sign users in with revocable database sessions and bearer tokens."
+    - title: Permissions
+      url: /guides/permissions.html
+      description: "Check permissions in every handler, and let Websnob catch the ones you forget."
+    - title: Services
+      url: /guides/services.html
+      description: "Move work out of handlers into plain functions you can call from anywhere."
+    - title: JSON APIs
+      url: /guides/json-apis.html
+      description: "Serve API clients with the same handlers, models and tests as your pages."
+- section: Testing
+  guides:
+    - title: Testing Websnob Applications
+      url: /guides/testing.html
+      description: "Write outside-in tests with TestApp: fill in forms, click buttons, check the page."
+    - title: How the Tests Are So Fast
+      url: /guides/fast-tests.html
+      description: "Shared connections, rolled-back transactions, and other choices behind fast tests."
+    - title: Pagesnob
+      url: /guides/pagesnob.html
+      description: "The test browser: filling in forms, following links, and checking that every route exists."
+    - title: Testing Time
+      url: /guides/testing-time.html
+      description: "Freeze the clock, and handle day boundaries and daylight saving correctly."
+    - title: Flaky Tests and Encodings
+      url: /guides/flaky-tests.html
+      description: "Reproduce a failure by pinning the random form encoding."
+- section: Other components
+  guides:
+    - title: Scheduled Jobs
+      url: /guides/scheduled-jobs.html
+      description: "Run functions at fixed times, without a job queue."
+    - title: File Uploads and Storage
+      url: /guides/file-uploads.html
+      description: "Upload files straight to cloud storage."
+    - title: Exports and Downloads
+      url: /guides/exports.html
+      description: "Let users download data, from a small CSV to millions of rows."
+    - title: Translations
+      url: /guides/translations.html
+      description: "Translate your application with TOML files."
+- section: Going to production
+  guides:
+    - title: Secrets and Configuration
+      url: /guides/secrets.html
+      description: "Keep settings for each environment in an encrypted file in your repository."
+    - title: Deploying
+      url: /guides/deploying.html
+      description: "Deploy to staging and promote to production with the websnob CLI."
+    - title: Security Defaults
+      url: /guides/security.html
+      description: "What each security default protects against, and how to configure it."
+    - title: Monitoring and Error Reporting
+      url: /guides/monitoring.html
+      description: "Report errors and slow requests to your monitoring service."
+    - title: Performance
+      url: /guides/performance.html
+      description: "Indexes for large tables, load testing, and simulated latency in development."
+- section: Extending and contributing
+  guides:
+    - title: Multiple Apps in One Workspace
+      url: /guides/multiple-apps.html
+      description: "Run several Websnob applications from one Cargo workspace."
+    - title: Contributing to Websnob
+      url: /guides/contributing.html
+      description: "Work on the framework itself, and keep websnob.js and Pagesnob in step."
+- section: Reference
+  guides:
+    - title: Command-Line Reference
+      url: /guides/cli.html
+      description: "Every websnob command, what it does, and where to read more."

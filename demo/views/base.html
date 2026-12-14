@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="{{ language }}" class="h-full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/static{{ git_hash_suffix }}/favicon.ico" type="image/x-icon">
+  <title>{% block title %}{{ app_name }}{% endblock %}</title>
+  <link href="/static{{ git_hash_suffix }}/vendor/daisyui.css" rel="stylesheet" type="text/css" />
+  <script src="/static{{ git_hash_suffix }}/vendor/tailwindcss-browser.js"></script>
+  <link href="/static{{ git_hash_suffix }}/vendor/daisyui-themes.css" rel="stylesheet" type="text/css" />
+  <script src="/static{{ git_hash_suffix }}/websnob.js" defer></script>
+</head>
+<body data-theme="light" class="min-h-screen flex flex-col bg-base-200">
+  {% block nav %}{% endblock %}
+  <nav class="navbar bg-neutral text-neutral-content px-4">
+    <div class="flex-1 flex items-center gap-1">
+      <a href="/" class="btn btn-ghost text-xl">{{ app_name }}</a>
+      {% if current_user %}
+      <ul class="menu menu-horizontal items-center">
+        <li><a href="/items"{% if active_nav is defined and active_nav == "items" %} class="menu-active"{% endif %}>Items</a></li>
+      </ul>
+      {% endif %}
+    </div>
+    <ul class="menu menu-horizontal items-center">
+      {% if current_user %}
+      <li><span>{{ current_user.username }}</span></li>
+      <li>
+        <form action="/session" method="POST" data-method="DELETE">
+          <button type="submit" class="cursor-pointer">Sign out</button>
+        </form>
+      </li>
+      {% else %}
+      <li><a href="/session/new">Sign in</a></li>
+      {% endif %}
+    </ul>
+  </nav>
+  <main class="container mx-auto px-4 py-6 flex-1">
+    {% for msg in flash %}
+      <div role="alert" class="alert alert-{{ msg.kind }} alert-soft mb-4 flex justify-between">
+        <span>{{ msg.message }}</span>
+      </div>
+    {% endfor %}
+    <div id="errors" role="alert" class="alert alert-error alert-soft hidden mb-4">
+      <span id="errors-message"></span>
+    </div>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

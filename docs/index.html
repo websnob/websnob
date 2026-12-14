@@ -1,0 +1,162 @@
+---
+layout: default
+title: CRUD web apps in Rust, with tests that fly
+---
+  <main>
+    <section class="hero">
+      <div class="wrap hero-split">
+        <div>
+          <h1>Boring CRUD. Blazing feedback.</h1>
+          <p>Websnob is a Rust web framework whose tests use your app the way a user does, against a real database, and still run like unit tests. So your app can keep growing while working on it stays as quick as on day one.</p>
+          <a class="btn btn-light" href="{{ '/guides/getting-started.html' | relative_url }}">Get started</a>
+          <a class="btn btn-ghost" href="{{ site.github_url }}">View on GitHub</a>
+        </div>
+        <img class="hero-image" src="{{ '/assets/websnob-large.png' | relative_url }}" alt="A monocled snob with a pipe, holding a computer" width="320" height="320">
+      </div>
+    </section>
+
+    <div class="stat-band">
+      <div class="wrap">
+        <div class="stat"><strong>100,000</strong><span>outside-in tests in under 20 seconds on a laptop</span></div>
+        <div class="stat"><strong>0</strong><span>mocked databases: every test hits real Postgres, then rolls back</span></div>
+        <div class="stat"><strong>~5,000</strong><span>lines of Rust in the whole framework, test browser included</span></div>
+      </div>
+    </div>
+
+    <section class="block">
+      <div class="wrap split">
+<pre class="code"><span class="k">#[tokio::test]</span>
+<span class="k">async fn</span> test_new_create() {
+    <span class="k">let mut</span> app = TestApp::new().<span class="k">await</span>;
+
+    app.login(<span class="s">"user"</span>)
+       .get(<span class="s">"/books/new"</span>).<span class="k">await</span>
+       .fill_input(<span class="s">"title"</span>, <span class="s">"Dune"</span>)
+       .click_button(<span class="s">"Create"</span>).<span class="k">await</span>;
+
+    assert_eq!(app.status(), 200);
+    assert!(app.has_text(<span class="s">"Book created."</span>));
+}</pre>
+        <div>
+          <p class="eyebrow">Outside-in testing</p>
+          <h2>Test like a user. Run like a unit test.</h2>
+          <p class="lead"><code>click_button</code> reads the form from the HTML your server rendered, with its action, method, hidden fields and current values, and submits it the way a browser would. One test covers the route, handler, validation, database and template together. A template that drops a field or points a form at the wrong URL fails it, and every page it loads is checked for links and forms that lead nowhere.</p>
+          <p class="lead">Because the tests only depend on what a user can see, they keep passing when you refactor.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="wrap split">
+        <div>
+          <p class="eyebrow">Transactional</p>
+          <h2>A real database, and nothing to clean up.</h2>
+          <p class="lead">Every test runs inside a transaction that's rolled back when it ends. The handlers it calls share that connection and that transaction: a record the test creates is visible to the handler, and what the handler writes is visible to the test. No mocks, no fixtures, no truncating tables, and no test can leak into another.</p>
+        </div>
+<pre class="code"><span class="k">let</span> book = NewBook { title: <span class="s">"Dune"</span>.into(), ..Default::default() }
+    .create(&amp;<span class="k">mut</span> app.conn()).unwrap();
+
+app.login(<span class="s">"user"</span>)
+   .get(&amp;format!(<span class="s">"/books/{}/edit"</span>, book.id)).<span class="k">await</span>
+   .fill_input(<span class="s">"title"</span>, <span class="s">"Dune Messiah"</span>)
+   .click_button(<span class="s">"Update"</span>).<span class="k">await</span>;
+
+<span class="k">let</span> updated = books::table.find(book.id)
+    .first::&lt;Book&gt;(&amp;<span class="k">mut</span> *app.conn()).unwrap();
+assert_eq!(updated.title, <span class="s">"Dune Messiah"</span>);</pre>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="wrap">
+        <p class="eyebrow">Fast enough to grow</p>
+        <h2>Your 50th resource is as quick to work on as your first.</h2>
+        <p class="lead">A test suite grows with its app. GitLab's community edition has more than 200,000 tests: too many for one machine, so they run on a farm of CI servers, and nobody runs them all before pushing. That's how a growing app gets slow to work on. The feedback loop stretches from seconds to hours, and bugs are found in CI, in review or in production.</p>
+        <p class="lead">At a few milliseconds per test, a suite the size of GitLab's runs on a laptop in under a minute. You keep running every test on every change, however big the app gets.</p>
+        <div class="features">
+          <div class="feature">
+            <h3>Set up once</h3>
+            <p>The test database is rebuilt from <code>schema.sql</code> and seeded once, before the first test, not per test.</p>
+          </div>
+          <div class="feature">
+            <h3>Shared connections</h3>
+            <p>8 connections are opened once and shared by every test over a Unix socket, each test in its own rolled-back transaction.</p>
+          </div>
+          <div class="feature">
+            <h3>No server, no browser</h3>
+            <p>A request is a function call into the router. Pagesnob, a simulated browser in Rust, reads the pages and mirrors Websnob's JavaScript exactly.</p>
+          </div>
+        </div>
+        <p><a href="{{ '/guides/fast-tests.html' | relative_url }}">How the tests are so fast &rarr;</a></p>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="wrap split">
+<pre class="code"><span class="c">// router.rs</span>
+Router::new().resources(<span class="s">"/books"</span>, |r| {
+    r.index(books::index)
+     .new(books::new)
+     .create(books::create)
+     .show(books::show)
+     .edit(books::edit)
+     .update(books::update)
+     .destroy(books::destroy)
+})
+
+<span class="c">// handlers/books.rs</span>
+<span class="k">pub fn</span> create(
+    jar: CookieJar,
+    <span class="k">mut</span> conn: DbConn,
+    JsonOrForm(form): JsonOrForm&lt;BookForm&gt;,
+) -&gt; Result&lt;Response, AppError&gt; {
+    form.into_new().create(&amp;<span class="k">mut</span> *conn)?;
+    Ok(redirect_with_flash(jar, <span class="s">"/books"</span>, <span class="s">"Book created."</span>))
+}</pre>
+        <div>
+          <p class="eyebrow">Synchronous code</p>
+          <h2>Plain functions. No async ceremony.</h2>
+          <p class="lead">Diesel is synchronous and the database is the bottleneck anyway, so handlers are plain blocking functions, run on a thread pool behind Axum. You get readable stack traces and <code>?</code> everywhere, with no lifetimes crossing <code>.await</code>.</p>
+          <p class="lead">Websnob handles what usually goes wrong: a test's frozen clock follows the handler onto its thread, and Postgres cancels a slow query, since a blocking handler can't be cancelled.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="wrap">
+        <p class="eyebrow">Small, and opinionated</p>
+        <h2>A framework you can read in an afternoon.</h2>
+        <p class="lead">About 5,000 lines of Rust and 350 of JavaScript, as a thin layer over Axum, Diesel, Tera and garde. There's little of its own to learn and nothing hidden: when you want to know what it does, read the code.</p>
+        <div class="features">
+          <div class="feature">
+            <h3>Permission checks enforced</h3>
+            <p>A handler that doesn't check permissions has its response replaced with a 403. A forgotten check is a failing test, not a security hole.</p>
+          </div>
+          <div class="feature">
+            <h3>Secure by default</h3>
+            <p>Host validation, HTTPS and HSTS, secure cookies, CSRF protection and timeouts are on from the start.</p>
+          </div>
+          <div class="feature">
+            <h3>Validation built in</h3>
+            <p>Derive <code>garde::Validate</code> on your forms, and database constraints turn into field-level errors.</p>
+          </div>
+          <div class="feature">
+            <h3>Minimal JavaScript</h3>
+            <p>Server-rendered Tera templates with one small script for navigation and forms. No Node.js toolchain.</p>
+          </div>
+          <div class="feature">
+            <h3>Deploys included</h3>
+            <p>One CLI creates apps, runs migrations, manages encrypted secrets and deploys the exact binary you tested.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block cta">
+      <div class="wrap">
+        <h2>Ready to build something boring and fast?</h2>
+        <p class="lead">Follow the guides to set up your first Websnob app, from a fresh workspace to a fully tested CRUD resource.</p>
+        <a class="btn btn-rust" href="{{ '/guides/getting-started.html' | relative_url }}">Read the Getting Started guide</a>
+      </div>
+    </section>
+  </main>
