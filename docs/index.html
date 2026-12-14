@@ -7,7 +7,7 @@ title: CRUD web apps in Rust, with tests that fly
       <div class="wrap hero-split">
         <div>
           <h1>Boring CRUD. Blazing feedback.</h1>
-          <p>Websnob is a Rust web framework whose tests use your app the way a user does, against a real database, and still run like unit tests. So your app can keep growing while working on it stays as quick as on day one.</p>
+          <p>Websnob is a Rust web framework whose tests use your app the way a user does, against a real database, and still run like unit tests. So your app can scale without losing a good developer experience. Built on Diesel, garde and Axum, and inspired by the codebase of crates.io.</p>
           <a class="btn btn-light" href="{{ '/guides/getting-started.html' | relative_url }}">Get started</a>
           <a class="btn btn-ghost" href="{{ site.github_url }}">View on GitHub</a>
         </div>
@@ -124,6 +124,34 @@ Router::new().resources(<span class="s">"/books"</span>, |r| {
 
     <section class="block">
       <div class="wrap">
+        <p class="eyebrow">Built on proven crates</p>
+        <h2>No wheels reinvented.</h2>
+        <p class="lead">Where the Rust ecosystem already has a crate that does the job well, Websnob uses it and adds only the glue. What you learn carries over to any Rust project, and the documentation, answers and bug fixes come from much larger communities than one framework's.</p>
+        <div class="features">
+          <div class="feature">
+            <h3>Diesel</h3>
+            <p>The most established ORM in Rust, with queries checked at compile time. No homegrown ORM to learn.</p>
+          </div>
+          <div class="feature">
+            <h3>garde</h3>
+            <p>Derive <code>Validate</code> on your forms. Invalid input gets a 422 with field errors before your handler runs, and database constraints turn into field errors the same way.</p>
+          </div>
+          <div class="feature">
+            <h3>Axum and Tera</h3>
+            <p>Any Axum middleware or extractor works, and templates use the Jinja2-style syntax you may already know.</p>
+          </div>
+          <div class="feature">
+            <h3>Inspired by crates.io</h3>
+            <p>The same Axum, Diesel and PostgreSQL stack runs Rust's battle-tested package registry. Websnob is inspired by its codebase, and makes its kind of integration tests fast.</p>
+          </div>
+        </div>
+        <p class="lead">Loco, Rwf and Laravel for Rust share the goal of a productive, full-stack Rust framework, but build more of their own stack: Rwf and Laravel for Rust each ship their own ORM, and all three are async throughout. Loco, for one, builds on SeaORM, an async ORM. For a CRUD app async buys little: a request spends its time waiting on the database, and throughput is capped by the connection pool, not by threads. With Websnob your handlers and queries stay plain synchronous code.</p>
+        <p><a href="{{ '/guides/comparison.html' | relative_url }}">Websnob compared with Loco, Rwf and Laravel for Rust &rarr;</a></p>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="wrap">
         <p class="eyebrow">Small, and opinionated</p>
         <h2>A framework you can read in an afternoon.</h2>
         <p class="lead">About 5,000 lines of Rust and 350 of JavaScript, as a thin layer over Axum, Diesel, Tera and garde. There's little of its own to learn and nothing hidden: when you want to know what it does, read the code.</p>
@@ -135,10 +163,6 @@ Router::new().resources(<span class="s">"/books"</span>, |r| {
           <div class="feature">
             <h3>Secure by default</h3>
             <p>Host validation, HTTPS and HSTS, secure cookies, CSRF protection and timeouts are on from the start.</p>
-          </div>
-          <div class="feature">
-            <h3>Validation built in</h3>
-            <p>Derive <code>garde::Validate</code> on your forms, and database constraints turn into field-level errors.</p>
           </div>
           <div class="feature">
             <h3>Minimal JavaScript</h3>

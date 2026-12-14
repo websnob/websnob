@@ -8,12 +8,14 @@ _"A gentleman follows well-trodden paths."_
 
 Websnob is a Rust web framework for database-backed applications, built so the app can keep growing while working on it stays as quick as on day one.
 
-Its tests use your app from the outside, the way a user does: they fill in forms and click buttons on the pages your app really renders, against a real PostgreSQL database. And they run like unit tests: **100,000 of them in under 20 seconds** on a laptop. So the whole suite runs on every change, however big the app gets.
+Its tests use your app from the outside, the way a user does: they fill in forms and click buttons on the pages your app really renders, against a real PostgreSQL database. And they run like unit tests: **100,000 of them in under 20 seconds** on a laptop. So the whole suite runs on every change, however big the app gets. That fast outside-in testing is what lets an application scale without losing a good developer experience.
 
 - **Outside-in tests.** One test covers the route, handler, validation, database and template together.
 - **Transactional.** Every test runs in a rolled-back transaction, which its handlers share.
 - **Fast enough to grow.** A suite the size of GitLab's would run in under a minute, with no CI farm.
 - **Synchronous code.** Handlers are plain blocking functions: no `async`, no `.await`.
+- **Built on proven crates.** Diesel for the database, garde for validation, Axum and Tera: no homegrown ORM to learn.
+- **Inspired by crates.io.** Its stack and its approach come from the codebase of Rust's battle-tested package registry.
 - **Small.** About 5,000 lines of Rust and 350 of JavaScript, test browser included.
 
 📖 **[Read the guides](https://websnob.github.io/websnob/guides/)**
@@ -109,6 +111,31 @@ Each handler runs on a thread pool, with Axum's async server in front of it. You
 
 Invalid input never reaches the handler: `JsonOrForm` validates the form and answers with a 422 and field-level errors. A database constraint, like a unique title, turns into a readable error the same way.
 
+## Built on Proven Crates
+
+Websnob doesn't reinvent the wheel. Where the Rust ecosystem already has a crate that does the job well, Websnob uses it and adds only the glue:
+
+| | Websnob uses |
+|---|---|
+| **Database** | [Diesel](https://diesel.rs), the most established ORM in Rust, with queries checked at compile time |
+| **Validation** | [garde](https://github.com/jprochazk/garde), deriving `Validate` on your forms |
+| **HTTP** | [Axum](https://github.com/tokio-rs/axum) and tower-http, so any Axum middleware or extractor works |
+| **Templates** | [Tera](https://keats.github.io/tera/), with Jinja2-style syntax |
+
+What you learn while using Websnob carries over to any other Rust project, and its documentation, answers and bug fixes come from much larger communities than one framework's.
+
+The same stack runs [crates.io](https://github.com/rust-lang/crates.io), Rust's battle-tested package registry: Axum and Diesel on PostgreSQL, tested with integration tests against a real database. Websnob is inspired by its codebase, and goes a step further on testing: where crates.io gives each test a fresh database schema, Websnob runs each one in a rolled-back transaction on a shared connection, which is what makes them fast.
+
+### Why Not Loco, Rwf or Laravel for Rust?
+
+They share Websnob's goal of a productive, full-stack Rust framework, but they build more of their own stack. Rwf and Laravel for Rust each ship their own ORM and query builder, and Rwf its own HTTP server.
+
+Loco builds on SeaORM, an async ORM, and like the other two is async throughout. Every handler and query pays for `async` with `.await`, `Send` bounds and harder stack traces. For a CRUD app that buys little: each request spends its time waiting on the database, and throughput is capped by the connection pool, not by threads. Async pays off for thousands of long-lived connections, like chat or WebSockets, which Websnob doesn't aim at. With Websnob your handlers and queries stay plain synchronous code.
+
+And none of them comes with a test browser that fills in forms and clicks buttons in a few milliseconds per test.
+
+[Websnob Compared](https://websnob.github.io/websnob/guides/comparison.html) sets the four side by side, including when one of the others is the better choice.
+
 ## Small
 
 | Crate | Lines of code |
@@ -169,9 +196,6 @@ More in [The Websnob Way](https://websnob.github.io/websnob/guides/the-websnob-w
 Websnob is a good fit for business applications: admin tools, dashboards, internal systems and other database-backed CRUD apps, where correctness and the speed of development matter more than raw throughput.
 
 It's probably the wrong choice for real-time applications like chat or multiplayer games, for squeezing the most throughput out of every server, or for rich client-side applications.
-
-Choosing between Rust frameworks? [Websnob Compared](https://websnob.github.io/websnob/guides/comparison.html) sets it next to Loco, Rwf and Laravel for Rust.
-
 ## This Repository
 
 | Crate | What it is |
