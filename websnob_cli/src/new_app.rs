@@ -1,4 +1,5 @@
 //! `websnob new <name>`: copies `demo` and `demo_models` to `<name>` and `<name>_models`, renamed, with fresh secrets.
+//! In a workspace it adds them there; outside one it makes `<name>/` a workspace of its own around them.
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,27 @@ mod embedded {
 
 /// The app every new app is copied from.
 pub const TEMPLATE: &str = "demo";
+
+/// The framework's crates, which a new app depends on by path inside the framework's workspace and from crates.io elsewhere.
+pub const FRAMEWORK_CRATES: &[&str] = &[
+    "websnob",
+    "websnob_macros",
+    "websnob_build",
+    "websnob_cli",
+    "pagesnob",
+];
+
+/// What the workspace a new app outside one gets keeps out of git.
+const STANDALONE_GITIGNORE: &str = "/target
+.DS_Store
+# The key for the committed secrets.encrypted; never commit it.
+MASTER_KEY
+.env
+*/infrastructure/terraform.tfvars
+*/infrastructure/terraform.tfstate*
+*/infrastructure/.terraform.tfstate.lock.info
+*/infrastructure/.terraform/
+";
 
 /// Names a new app may not take: they would shadow a crate Rust or the workspace already relies on.
 const RESERVED: &[&str] = &[
@@ -224,6 +246,25 @@ pub fn add_workspace_members(manifest: &str, members: &[&str]) -> Result<String>
     Ok(updated)
 }
 
+/// `manifest` with its path dependencies on the framework crates taken from crates.io at `version` instead.
+pub fn published_dependencies(manifest: &str, version: &str) -> String {
+    FRAMEWORK_CRATES
+        .iter()
+        .fold(manifest.to_string(), |text, krate| {
+            text.replace(
+                &format!("path = \"../{krate}\""),
+                &format!("version = \"{version}\""),
+            )
+        })
+}
+
+/// The manifest of the workspace `websnob new` makes outside one: the app is the default member, so `cargo run` and `websnob` pick it.
+pub fn standalone_manifest(name: &str) -> String {
+    format!(
+        "[workspace]\nmembers = [\"{name}\", \"{name}_models\"]\ndefault-members = [\"{name}\"]\nresolver = \"3\"\n\n[profile.dev]\ndebug = \"line-tables-only\"\n"
+    )
+}
+
 /// The first settings of an app: a local dev and test database, and prod values to fill in.
 pub fn initial_secrets(name: &str) -> String {
     let slug = name.replace('_', "-");
@@ -268,10 +309,17 @@ pub fn write_master_key(path: &Path) -> Result<[u8; 32]> {
 pub fn write_initial_secrets(app_dir: &Path, name: &str) -> Result<()> {
     let secrets = app_dir.join("secrets.encrypted");
     if secrets.exists() {
-        return Err(format!("{} already exists — refusing to overwrite", secrets.display()).into());
+        return Err(format!(
+            "{} already exists — refusing to overwrite",
+            secrets.display()
+        )
+        .into());
     }
     let key = write_master_key(&app_dir.join("MASTER_KEY"))?;
-    std::fs::write(secrets, crypto::encrypt(&initial_secrets(name), &key)? + "\n")?;
+    std::fs::write(
+        secrets,
+        crypto::encrypt(&initial_secrets(name), &key)? + "\n",
+    )?;
     Ok(())
 }
 
@@ -290,11 +338,44 @@ pub fn create(workspace_root: &Path, name: &str) -> Result<TemplateSource> {
         .map_err(|e| format!("could not read {}: {e}", manifest_path.display()))?;
     let manifest = add_workspace_members(&manifest, &[name, &models])?;
 
-    let (source, files) = template(workspace_root)?;
+    let (source, mut files) = template(workspace_root)?;
+    if !workspace_root.join("websnob").join("Cargo.toml").is_file() {
+        // Framework crates and this CLI are released together, so its version is theirs.
+        _use_published_framework(&mut files, env!("CARGO_PKG_VERSION"));
+    }
     write_renamed(&files, workspace_root, name)?;
     write_initial_secrets(&workspace_root.join(name), name)?;
     std::fs::write(&manifest_path, manifest)?;
     Ok(source)
+}
+
+fn _use_published_framework(files: &mut [TemplateFile], version: &str) {
+    for file in files
+        .iter_mut()
+        .filter(|file| file.path.ends_with("Cargo.toml"))
+    {
+        let manifest = published_dependencies(&String::from_utf8_lossy(&file.contents), version);
+        file.contents = Cow::Owned(manifest.into_bytes());
+    }
+}
+
+/// Creates `<parent>/<name>` as a workspace of its own around the new app, for `websnob new` outside a workspace.
+pub fn create_standalone(parent: &Path, name: &str) -> Result<(PathBuf, TemplateSource)> {
+    validate_name(name)?;
+    let root = parent.join(name);
+    std::fs::create_dir(&root).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => format!("{} already exists", root.display()),
+        _ => format!("could not create {}: {e}", root.display()),
+    })?;
+    std::fs::write(root.join("Cargo.toml"), standalone_manifest(name))?;
+    std::fs::write(root.join(".gitignore"), STANDALONE_GITIGNORE)?;
+    match create(&root, name) {
+        Ok(source) => Ok((root, source)),
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&root);
+            Err(e)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -485,11 +566,20 @@ mod tests {
         write_initial_secrets(&dir, "blog").unwrap();
         let key = crate::read_master_key(&dir.join("MASTER_KEY")).unwrap();
         let secrets = std::fs::read_to_string(dir.join("secrets.encrypted")).unwrap();
-        assert_eq!(crypto::decrypt(&secrets, &key).unwrap(), initial_secrets("blog"));
+        assert_eq!(
+            crypto::decrypt(&secrets, &key).unwrap(),
+            initial_secrets("blog")
+        );
 
         let error = write_initial_secrets(&dir, "blog").unwrap_err().to_string();
-        assert!(error.contains("secrets.encrypted already exists"), "{error}");
-        assert_eq!(crate::read_master_key(&dir.join("MASTER_KEY")).unwrap(), key);
+        assert!(
+            error.contains("secrets.encrypted already exists"),
+            "{error}"
+        );
+        assert_eq!(
+            crate::read_master_key(&dir.join("MASTER_KEY")).unwrap(),
+            key
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -555,6 +645,75 @@ mod tests {
             initial_secrets("blog")
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn takes_the_framework_crates_from_crates_io() {
+        let manifest = "websnob = { path = \"../websnob\" }\nblog_models = { path = \"../blog_models\" }\nwebsnob_build = { path = \"../websnob_build\", features = [\"x\"] }\n";
+        assert_eq!(
+            published_dependencies(manifest, "1.2.3"),
+            "websnob = { version = \"1.2.3\" }\nblog_models = { path = \"../blog_models\" }\nwebsnob_build = { version = \"1.2.3\", features = [\"x\"] }\n"
+        );
+    }
+
+    #[test]
+    fn keeps_path_dependencies_in_the_framework_workspace() {
+        let root = temp_dir("framework");
+        std::fs::write(root.join("Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
+        std::fs::create_dir_all(root.join("websnob")).unwrap();
+        std::fs::write(
+            root.join("websnob/Cargo.toml"),
+            "[package]\nname = \"websnob\"\n",
+        )
+        .unwrap();
+
+        create(&root, "blog").unwrap();
+
+        let manifest = std::fs::read_to_string(root.join("blog/Cargo.toml")).unwrap();
+        assert!(
+            manifest.contains("websnob = { path = \"../websnob\" }"),
+            "{manifest}"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn creates_a_workspace_around_an_app_made_outside_one() {
+        let parent = temp_dir("standalone");
+
+        let (root, source) = create_standalone(&parent, "blog").unwrap();
+
+        assert_eq!(root, parent.join("blog"));
+        assert_eq!(source, TemplateSource::Embedded);
+        assert_eq!(
+            std::fs::read_to_string(root.join("Cargo.toml")).unwrap(),
+            standalone_manifest("blog")
+        );
+        assert!(
+            std::fs::read_to_string(root.join(".gitignore"))
+                .unwrap()
+                .contains("MASTER_KEY")
+        );
+        assert!(root.join("blog/src/main.rs").is_file());
+        assert!(root.join("blog/MASTER_KEY").is_file());
+        let version = format!("version = \"{}\"", env!("CARGO_PKG_VERSION"));
+        for krate in ["blog", "blog_models"] {
+            let manifest = std::fs::read_to_string(root.join(krate).join("Cargo.toml")).unwrap();
+            assert!(
+                manifest.contains(&format!("websnob = {{ {version} }}")),
+                "{manifest}"
+            );
+            assert!(!manifest.contains("../websnob"), "{manifest}");
+        }
+
+        let error = create_standalone(&parent, "blog").unwrap_err().to_string();
+        assert!(error.contains("already exists"), "{error}");
+        let error = create_standalone(&parent, "my-blog")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("invalid app name"), "{error}");
+        assert!(!parent.join("my-blog").exists());
+        std::fs::remove_dir_all(parent).unwrap();
     }
 
     #[test]

@@ -19,26 +19,20 @@ This guide assumes you have installed the tools from [Installing Websnob]({{ '/g
 
 ## Creating the App
 
-A new app is a copy of `demo`, the template app that comes with Websnob. From the root folder of the workspace that holds the Websnob crates, run:
+A new app is a copy of `demo`, the template app that comes with Websnob. From the folder you keep your projects in, run:
 
 ```bash
 $ websnob new blog
+$ cd blog
 ```
 
-This copies the template to two new crates, `blog`, the web application, and `blog_models`, its models, with every `demo` renamed to `blog`. It adds both to the workspace's `members`, and generates a `MASTER_KEY` and an encrypted settings file with a development and a test database URL. [Anatomy of an App]({{ '/guides/anatomy.html' | relative_url }}) walks through every file.
+This creates a `blog` folder holding a Cargo workspace with two crates: `blog`, the web application, and `blog_models`, its models, with every `demo` renamed to `blog`. They take the Websnob crates from crates.io. It also generates a `MASTER_KEY` and an encrypted settings file with a development and a test database URL. [Anatomy of an App]({{ '/guides/anatomy.html' | relative_url }}) walks through every file.
 
-The template is built into the `websnob` command. When the workspace has a `demo/` folder of its own, `websnob new` copies that instead, so changes you make to the demo show up in the next new app.
+The template is built into the `websnob` command. Run inside an existing workspace, `websnob new` adds the two crates to it instead, and when that workspace has a `demo/` folder of its own, copies that, so changes you make to the demo show up in the next new app. See [Multiple Apps in One Workspace]({{ '/guides/multiple-apps.html' | relative_url }}).
 
 The new app isn't empty. It has users who can sign in and out, a list of items to create, edit and delete, and tests for all of it. Use it as a working example while you add your own resources, and delete the items when you no longer need them.
 
-Every command in this guide runs from the workspace's root folder. To make `cargo run` and the `websnob` commands pick `blog` without naming it, make it the workspace's default:
-
-```toml
-[workspace]
-default-members = ["blog"]
-```
-
-Otherwise, add `-p blog` to the `cargo` commands and `--project blog` to the `websnob` commands. See [Multiple Apps in One Workspace]({{ '/guides/multiple-apps.html' | relative_url }}).
+Every command in this guide runs from the workspace's root folder, the `blog` folder `websnob new` created. Its `Cargo.toml` makes `blog` the default member, so `cargo run` and the `websnob` commands pick it without naming it.
 
 ## Running It
 

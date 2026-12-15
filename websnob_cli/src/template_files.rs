@@ -5,6 +5,12 @@ use std::path::{Path, PathBuf};
 /// The template's crates, in the workspace root.
 pub const CRATES: &[&str] = &["demo", "demo_models"];
 
+/// Where a packaged websnob_cli carries its copy of the template, since cargo packages nothing outside the crate.
+pub const PACKAGED_DIR: &str = "template";
+
+/// What that copy calls each crate's Cargo.toml: cargo leaves any folder with a Cargo.toml out of a package.
+pub const PACKAGED_MANIFEST: &str = "Cargo.toml.template";
+
 /// Files and folders that belong to one app's checkout or deployment, so they are never copied.
 const SKIPPED: &[&str] = &[
     "MASTER_KEY",
@@ -49,10 +55,35 @@ fn _walk(root: &Path, relative: &Path, files: &mut Vec<PathBuf>) -> std::io::Res
     Ok(())
 }
 
+/// The path a file of the packaged copy has in the template: its manifests are `Cargo.toml` again.
+pub fn unpackaged(path: &Path) -> PathBuf {
+    match path.file_name() {
+        Some(name) if name == PACKAGED_MANIFEST => path.with_file_name("Cargo.toml"),
+        _ => path.to_path_buf(),
+    }
+}
+
 /// `path` with `/` between its parts on every platform, as the embedded template names its files.
 pub fn slash_path(path: &Path) -> String {
     path.components()
         .map(|part| part.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()
         .join("/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unpackaged_names_the_manifests_cargo_toml_again() {
+        assert_eq!(
+            unpackaged(Path::new("demo/Cargo.toml.template")),
+            Path::new("demo/Cargo.toml")
+        );
+        assert_eq!(
+            unpackaged(Path::new("demo/src/main.rs")),
+            Path::new("demo/src/main.rs")
+        );
+    }
 }

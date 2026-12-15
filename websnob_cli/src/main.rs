@@ -391,30 +391,85 @@ fn generate_key(path: &PathBuf) -> Result<()> {
 }
 
 fn new_app(name: &str) -> Result<()> {
-    let root = websnob_cli::project::workspace_root()?;
-    let source = match websnob_cli::new_app::create(&root, name)? {
-        websnob_cli::new_app::TemplateSource::Workspace => "the workspace's demo/",
-        websnob_cli::new_app::TemplateSource::Embedded => "the demo template built into websnob",
+    use websnob_cli::new_app::{self, TemplateSource};
+    let (root, source, standalone) = match websnob_cli::project::workspace_root() {
+        Ok(root) => {
+            let source = new_app::create(&root, name)?;
+            (root, source, false)
+        }
+        Err(_) => {
+            let cwd = std::env::current_dir()?;
+            let (root, source) = new_app::create_standalone(&cwd, name)?;
+            (root, source, true)
+        }
+    };
+    let source = match source {
+        TemplateSource::Workspace => "the workspace's demo/",
+        TemplateSource::Embedded => "the demo template built into websnob",
+    };
+    let at = if standalone {
+        format!("{name}/{name}")
+    } else {
+        name.to_string()
     };
     step(&format!(
-        "Created {name}/ and {name}_models/ from {source}, with a new MASTER_KEY and secrets.encrypted."
+        "Created {at}/ and {at}_models/ from {source}, with a new MASTER_KEY and secrets.encrypted."
     ));
+    let in_framework = root.join("websnob_cli").join("Cargo.toml").is_file();
+    let websnob = if in_framework {
+        format!("cargo run -q -p websnob_cli -- --project {name}")
+    } else if standalone {
+        "websnob".to_string()
+    } else {
+        format!("websnob --project {name}")
+    };
+    let mut steps: Vec<(String, String)> = Vec::new();
+    if standalone {
+        steps.push((format!("cd {name}"), String::new()));
+    }
+    let package = if standalone {
+        String::new()
+    } else {
+        format!(" -p {name}")
+    };
+    steps.push((
+        format!("cargo test{package}"),
+        format!("creates {name}_test and runs the tests"),
+    ));
+    steps.push((
+        format!("{websnob} reset"),
+        format!("creates {name}_dev from the schema"),
+    ));
+    steps.push((
+        format!("{websnob} seed"),
+        "user `admin`, password `password`".into(),
+    ));
+    steps.push((
+        format!("cargo run{package}"),
+        "serves http://localhost:3000".into(),
+    ));
+    let width = steps
+        .iter()
+        .map(|(command, _)| command.len())
+        .max()
+        .unwrap_or(0);
     eprintln!();
     eprintln!("Next steps:");
-    eprintln!(
-        "  cargo test -p {name}                                        # creates {name}_test and runs the tests"
-    );
-    eprintln!(
-        "  cargo run -q -p websnob_cli -- --project {name} reset       # creates {name}_dev from the schema"
-    );
-    eprintln!(
-        "  cargo run -q -p websnob_cli -- --project {name} seed        # user `admin`, password `password`"
-    );
-    eprintln!(
-        "  cargo run -p {name}                                         # serves http://localhost:3000"
-    );
+    for (command, comment) in steps {
+        if comment.is_empty() {
+            eprintln!("  {command}");
+        } else {
+            eprintln!("  {command:width$}  # {comment}");
+        }
+    }
     eprintln!();
-    eprintln!("Before the first deploy, see \"A new app\" in websnob_cli/README.md.");
+    if in_framework {
+        eprintln!("Before the first deploy, see \"A new app\" in websnob_cli/README.md.");
+    } else {
+        eprintln!(
+            "Before the first deploy, see \"A new app\" in https://github.com/websnob/websnob/blob/main/websnob_cli/README.md."
+        );
+    }
     Ok(())
 }
 

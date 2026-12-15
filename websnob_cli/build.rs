@@ -1,4 +1,4 @@
-//! Embeds the workspace's `demo` and `demo_models` in `websnob new`, without the files `template_files` skips.
+//! Embeds `demo` and `demo_models` in `websnob new`, without the files `template_files` skips: from the packaged copy if there is one, else from the workspace.
 
 use std::path::{Path, PathBuf};
 
@@ -12,8 +12,11 @@ fn main() {
     let mut code = String::from("pub static FILES: &[(&str, &[u8])] = &[\n");
     if std::env::var_os("CARGO_FEATURE_TEMPLATE").is_some() {
         let manifest_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+        let packaged = manifest_dir.join(template_files::PACKAGED_DIR);
         let workspace = manifest_dir.parent().unwrap();
-        if _has_template(workspace) {
+        if _has_template(&packaged, template_files::PACKAGED_MANIFEST) {
+            code += &_embedded_files(&packaged);
+        } else if _has_template(workspace, "Cargo.toml") {
             code += &_embedded_files(workspace);
         } else {
             println!(
@@ -25,24 +28,24 @@ fn main() {
     std::fs::write(out, code).unwrap();
 }
 
-fn _has_template(workspace: &Path) -> bool {
+fn _has_template(root: &Path, manifest: &str) -> bool {
     template_files::CRATES
         .iter()
-        .all(|krate| workspace.join(krate).join("Cargo.toml").is_file())
+        .all(|krate| root.join(krate).join(manifest).is_file())
 }
 
-fn _embedded_files(workspace: &Path) -> String {
+fn _embedded_files(root: &Path) -> String {
     for krate in template_files::CRATES {
-        println!("cargo:rerun-if-changed={}", workspace.join(krate).display());
+        println!("cargo:rerun-if-changed={}", root.join(krate).display());
     }
-    template_files::list(workspace)
+    template_files::list(root)
         .expect("could not read the template")
         .iter()
         .map(|file| {
-            let source = workspace.join(file);
+            let source = root.join(file);
             format!(
                 "    ({:?}, include_bytes!({:?})),\n",
-                template_files::slash_path(file),
+                template_files::slash_path(&template_files::unpackaged(file)),
                 source
             )
         })
