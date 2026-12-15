@@ -1,20 +1,20 @@
 - section: Start here
   guides:
+    - title: Installing Websnob
+      url: /guides/installing.html
+      description: "Install Rust, PostgreSQL and the Websnob tools, and check that everything works."
     - title: Getting Started
       url: /guides/getting-started.html
       description: "Build your first Websnob application, from an empty folder to a tested CRUD resource."
     - title: Anatomy of an App
       url: /guides/anatomy.html
       description: "What each file in a new app is for, and how a request travels through it."
-    - title: Installing Websnob
-      url: /guides/installing.html
-      description: "Install Rust, PostgreSQL and the Websnob tools, and check that everything works."
     - title: The Websnob Way
       url: /guides/the-websnob-way.html
       description: "The ideas behind Websnob, and the trade-offs it makes on purpose."
     - title: Websnob Compared
       url: /guides/comparison.html
-      description: "How Websnob differs from Loco, Rwf and Laravel for Rust."
+      description: "How Websnob differs from Loco, Rwf and the Laravel for Rust framework."
 - section: Models
   guides:
     - title: Models and Diesel

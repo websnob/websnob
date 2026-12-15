@@ -77,27 +77,32 @@ Signing in is creating a session, and signing out is destroying it, so both are 
 
 ```rust
 pub fn create(jar: CookieJar, mut conn: DbConn, JsonOrForm(creds): JsonOrForm<Credentials>) -> Result<Response, AppError> {
-    let user: User = users::table
+    let user: Option<User> = users::table
         .filter(users::username.eq(&creds.username))
         .first(&mut *conn)
-        .map_err(|_| WebsnobError::one("Invalid credentials"))?;
+        .optional()?;
 
-    if !websnob::bcrypt::verify(&creds.password, &user.password_hash) {
+    let hash = user.as_ref().map(|user| user.password_hash.as_str());
+    let (Some(user), true) = (&user, websnob::bcrypt::verify_user(&creds.password, hash)) else {
         return Err(WebsnobError::one("Invalid credentials").into());
-    }
+    };
 
     let jar = jar.create_session::<User>(&mut conn, user.id)?.flash_success("Welcome back!");
-    Ok(redirect(jar, "/books"))
+    Ok(redirect(jar, safe_return_to(creds.return_to.as_deref()).unwrap_or("/books")))
 }
 ```
 
-Answer a wrong username and a wrong password with the same message, so the form doesn't reveal which usernames exist.
+Answer a wrong username and a wrong password with the same message, so the form doesn't reveal which usernames exist. Take the same time over both, too: `verify_user` does a password check's work even when there's no such user, because an answer that comes back faster for unknown usernames reveals them as surely as a different message would.
+
+Use `optional()` rather than turning every error into "Invalid credentials": a missing row means no such user, but any other database error is a real failure, and should be a 500 that's reported, not a sign-in that mysteriously never works.
+
+`return_to` is the page a signed-out visitor was sent here from; see [Requiring a Signed-In User](#requiring-a-signed-in-user). `safe_return_to`, from `websnob::middlewares::authenticate_session`, passes only a path on your own site, so a link can't use your sign-in page to send someone elsewhere.
 
 `destroy` deletes the session row and the cookie:
 
 ```rust
 pub fn destroy(jar: CookieJar, mut conn: DbConn) -> Result<Response, AppError> {
-    let jar = jar.destroy_session(&mut conn)?.flash_success("You have been logged out.");
+    let jar = jar.destroy_session(&mut conn)?.flash_success("You have been signed out.");
     Ok(redirect(jar, "/"))
 }
 ```
@@ -115,6 +120,8 @@ let password_hash = websnob::bcrypt::hash(&password);
 let valid = websnob::bcrypt::verify(&attempt, &user.password_hash);
 ```
 
+When signing in, where the user may not exist, use `verify_user`, which takes an `Option` of the hash; see [Signing In and Out](#signing-in-and-out).
+
 In development and tests, hashing uses a low bcrypt cost, so tests that create users stay fast. Release builds use bcrypt's default cost.
 
 ## Requiring a Signed-In User
@@ -129,7 +136,25 @@ let authenticated = Router::new()
     .layer(middleware::from_fn_with_state(state.clone(), authenticate_session::<User>));
 ```
 
-A request without a valid session is answered with a 401 before any handler runs. A handler gets the signed-in user with the `Auth` extractor:
+A request without a valid session is refused before any handler runs. A page load, a `GET` that doesn't ask for JSON, is redirected to the sign-in page, `/session/new`, with the page in `return_to`:
+
+```
+/books?page=2  →  303 See Other, Location: /session/new?return_to=%2Fbooks%3Fpage%3D2
+```
+
+An account type with a sign-in page of its own, like administrators who sign in at `/admin-session/new`, names it in its `Authable` impl, and `authenticate_session::<Admin>` sends signed-out visitors there:
+
+```rust
+impl Authable for Admin {
+    const AUTHABLE_TYPE: &'static str = "Admin";
+    const SIGN_IN_PATH: &'static str = "/admin-session/new";
+    // ...
+}
+```
+
+The sign-in form sends `return_to` back in a hidden field, so the user lands where they meant to go. Anything else, like a form submission or a request with `Accept: application/json`, gets a 401. A new app's `session` handlers already do all of this.
+
+A handler gets the signed-in user with the `Auth` extractor:
 
 ```rust
 pub fn index(auth: Auth<User>, templates: Templates, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
@@ -138,7 +163,7 @@ pub fn index(auth: Auth<User>, templates: Templates, mut conn: DbConn) -> Result
 }
 ```
 
-To send signed-out visitors to the login page instead of answering with a 401, write your own extractor that redirects when there's no user. To let a route work both signed in and signed out, use `identify_session` instead of `authenticate_session`: it identifies the user when there is one, and lets the request through when there isn't.
+To let a route work both signed in and signed out, use `identify_session` instead of `authenticate_session`: it identifies the user when there is one, and lets the request through when there isn't.
 
 ## API Clients
 
@@ -169,15 +194,19 @@ async fn test_login() {
     app.get("/session/new").await
         .fill_input("username", &format!("user-{}", app.index))
         .fill_input("password", "password")
-        .click_button("Log in").await;
+        .click_button("Sign in").await;
 
     assert!(app.has_text("Welcome back!"));
 }
 ```
 
-Also test that a signed-out request is refused:
+Also test that a signed-out visitor is sent to sign in, and that an API client is refused:
 
 ```rust
+app.get("/books").await;
+assert!(app.has_button("Sign in"));
+
+app.set_header("accept", "application/json");
 app.get("/books").await;
 assert_eq!(app.status(), 401);
 ```

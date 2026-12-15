@@ -1,7 +1,7 @@
 use axum::Router;
 use axum::middleware;
 use axum::routing::get as async_get;
-use websnob::middlewares::{authenticate_session, default_middleware, identify_session};
+use websnob::middlewares::{authenticate_session, default_middleware, ensure_permissions_checked, identify_session};
 use websnob::resources::ResourceExt;
 
 use crate::APP;
@@ -25,6 +25,7 @@ pub fn router(state: AppState, domain: &'static str) -> Router {
                 .update(items::update)
                 .destroy(items::destroy)
         })
+        .layer(middleware::from_fn(ensure_permissions_checked))
         .layer(middleware::from_fn_with_state(state.clone(), authenticate_session::<User>));
 
     let router = Router::new()

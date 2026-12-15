@@ -22,3 +22,19 @@ pub trait StorageBackend: Send + Sync {
     fn generate_upload_url(&self, blob_name: &str) -> Result<UploadUrl, StorageError>;
     fn generate_download_url(&self, blob_name: &str) -> Result<String, StorageError>;
 }
+
+/// Storage for tests: hands out URLs that look real, and stores nothing.
+pub struct TestStorage;
+
+impl StorageBackend for TestStorage {
+    fn generate_upload_url(&self, blob_name: &str) -> Result<UploadUrl, StorageError> {
+        Ok(UploadUrl {
+            url: format!("https://storage.test/uploads/{blob_name}?upload"),
+            blob_name: blob_name.to_string(),
+        })
+    }
+
+    fn generate_download_url(&self, blob_name: &str) -> Result<String, StorageError> {
+        Ok(format!("https://storage.test/uploads/{blob_name}?download"))
+    }
+}

@@ -230,7 +230,9 @@ pub fn master_key() -> Result<[u8; 32]> {
 
 /// Path to the `MASTER_KEY` file, found by searching upward from the cwd.
 pub fn master_key_file() -> Result<PathBuf> {
-    find_upwards("MASTER_KEY").ok_or_else(|| "no MASTER_KEY file found — for the demo, run `websnob --project demo secrets init`".into())
+    find_upwards("MASTER_KEY").ok_or_else(|| {
+        "no MASTER_KEY file found — for the demo, run `websnob --project demo secrets init`".into()
+    })
 }
 
 /// Parse a 32-byte key from the given file.

@@ -53,11 +53,17 @@ Every `.toml` file in the folder is read, so you can split translations by area.
 
 ## Choosing the Language
 
-The template extractor sets a `language` variable on every page. Decide it there, from wherever your app keeps it: the user's settings, a cookie, or a fixed value for an app with one audience:
+Every page has a `language` variable, `"en"` unless your app sets it. Set it in `template_context`, in `blog/src/templates.rs`, where the app adds its own variables (see [Templates and Layouts]({{ '/guides/templates.html' | relative_url }})), from wherever your app keeps it: the user's settings, a cookie, or a fixed value for an app with one audience:
 
 ```rust
-let language = current_user.as_ref().map(|u| u.language.as_str()).unwrap_or("en");
-t.0.global_context.insert("language".to_string(), tera::to_value(language).unwrap());
+impl TemplateContext for AppState {
+    fn template_context(&self, parts: &Parts, context: &mut HashMap<String, Value>) {
+        let current_user = parts.extensions.get::<User>();
+        let language = current_user.map_or("en", |user| user.language.as_str());
+        context.insert("language".into(), language.into());
+        context.insert("current_user".into(), tera::to_value(current_user).unwrap());
+    }
+}
 ```
 
 Without it, pages are in English.

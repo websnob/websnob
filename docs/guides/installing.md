@@ -96,7 +96,7 @@ $ brew install libpq
 $ echo 'export PATH="$(brew --prefix libpq)/bin:$PATH"' >> ~/.zshrc
 ```
 
-Open a new terminal afterwards.
+Open a new terminal afterwards. That line is for zsh, the macOS default. In fish, run `fish_add_path (brew --prefix libpq)/bin` instead; in bash, add the same `export` line to `~/.bash_profile`.
 
 WARNING: `libpq` is "keg-only" in Homebrew, which means it is installed but not linked into `/opt/homebrew/bin`. If `pg_dump` is "command not found", the `PATH` line above is missing.
 {: .warning}
@@ -169,7 +169,7 @@ WARNING: On macOS, if the build fails with `ld: library not found for -lpq`, Car
 
 ## Installing the Websnob CLI
 
-The `websnob` command creates new applications and runs the everyday tasks around them: migrations, secrets, seeding and resetting the database, and deploying. Install it with Cargo:
+The `websnob` command creates new applications and runs the everyday tasks around them: secrets, checking migrations, seeding and resetting the database, and deploying. Install it with Cargo:
 
 ```bash
 $ cargo install websnob_cli
@@ -183,18 +183,62 @@ $ websnob --help
 
 You will see the list of commands, including `new`, `secrets`, `reset`, `seed` and `deploy`. Each one is covered in a later guide.
 
+## Building for Your Servers
+
+You only need this before your first deploy. Servers run Linux, and `websnob deploy` builds a statically linked binary for them, for `x86_64-unknown-linux-musl` unless the app's `websnob.toml` says otherwise. Add the target to Rust:
+
+```bash
+$ rustup target add x86_64-unknown-linux-musl
+```
+
+On Ubuntu, that's all: install the linker with `sudo apt install musl-tools`. On macOS, install a cross-compiling linker:
+
+```bash
+$ brew install filosottile/musl-cross/musl-cross
+```
+
+and tell Cargo to use it, in `~/.cargo/config.toml`:
+
+```toml
+[target.x86_64-unknown-linux-musl]
+linker = "x86_64-linux-musl-gcc"
+```
+
+Check that a release build works from your app's folder, once you have one:
+
+```bash
+$ cargo build --release --target x86_64-unknown-linux-musl
+```
+
+For ARM servers, use `aarch64-unknown-linux-musl` in each of these steps, and set it in the app's `websnob.toml`:
+
+```toml
+[build]
+target = "aarch64-unknown-linux-musl"
+```
+
 ## Verifying Your Setup
 
-Run these commands. Each should print a version number:
+Run these commands. Each should print a version:
 
 ```bash
 $ rustc --version
+rustc 1.94.1 (e408947bf 2026-03-25)
 $ psql --version
+psql (PostgreSQL) 18.3
 $ pg_dump --version
+pg_dump (PostgreSQL) 18.3
 $ dbmate --version
+dbmate version 2.31.0
 $ diesel --version
+diesel
+ Version: 2.3.7
+ Supported Backends: postgres
 $ websnob --version
+websnob 0.2.0
 ```
+
+Your version numbers may be newer.
 
 If one of them fails, go back to that tool's section above.
 

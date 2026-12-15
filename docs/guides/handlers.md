@@ -54,7 +54,7 @@ Each argument is an extractor, which takes something from the request:
 | `jar: CookieJar` | The cookies, for flash messages and sessions |
 | `auth: Auth<User>` | The signed-in user; see [Authentication]({{ '/guides/authentication.html' | relative_url }}) |
 
-`JsonOrForm` reads the request body, so it must be the last argument. If an extractor fails, the handler doesn't run: a body that doesn't validate answers with a 422, and a request without a signed-in user with a 401.
+`JsonOrForm` reads the request body, so it must be the last argument. If an extractor fails, the handler doesn't run: a body that doesn't validate answers with a 422, and a request without a signed-in user is sent to sign in, or gets a 401 if it isn't a page load. See [Authentication]({{ '/guides/authentication.html' | relative_url }}).
 
 ## Responses
 

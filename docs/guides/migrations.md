@@ -123,7 +123,7 @@ $ websnob migrations --env local
 20261212140000  add_author_to_books
 ```
 
-`--env local` is your development database. `--env staging` and `--env prod` check that server's database over SSH. Without `--env`, the command asks which one you mean; the same goes for `dump` and `restore`.
+`--env local` is your development database, the one `websnob secrets exec dev` points at. `--env staging` and `--env prod` check that server's database over SSH. Without `--env`, the command asks which one you mean; the same goes for `dump` and `restore`.
 
 ## Starting Over
 

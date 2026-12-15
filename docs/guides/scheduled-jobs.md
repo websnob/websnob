@@ -73,7 +73,7 @@ Pass a named function, not a closure. Its name identifies the job in logs and mo
 
 **Several servers** run the same schedule, but each run happens once: a job takes a PostgreSQL advisory lock before it starts, and a server that can't get the lock skips that run.
 
-**A missed run** isn't caught up. If the server is down when a job is due, it runs next time. So write jobs that can run late or twice without harm, by working from what the database says still needs doing.
+**A missed run** isn't caught up. If the server is down when a job is due, it runs next time. That includes a deploy: the app restarts, and a daily job due during the restart waits a whole day, so schedule daily and weekly jobs away from the times you usually deploy. So write jobs that can run late or twice without harm, by working from what the database says still needs doing.
 
 With monitoring configured, every job is reported with its schedule, so you're alerted when a job fails or stops running. See [Monitoring]({{ '/guides/monitoring.html' | relative_url }}).
 
@@ -122,7 +122,7 @@ pub fn create(State(source): State<ConnSource>, mut conn: DbConn, ...) -> Result
 }
 ```
 
-The work runs on a thread and connection of its own, and is logged and monitored like a scheduled job. The page then polls until the result is ready; see `data-poll` in [Frontend Without a Framework]({{ '/guides/frontend.html' | relative_url }}).
+The work runs on a thread and connection of its own, and is logged and monitored like a scheduled job. It isn't queued anywhere, so a restart in the middle loses it: record what it's working on in the database, as an export records its status, so a scheduled job can find work that was cut off; see [Exports and Downloads]({{ '/guides/exports.html' | relative_url }}). The page then polls until the result is ready; see `data-poll` in [Frontend Without a Framework]({{ '/guides/frontend.html' | relative_url }}).
 
 In tests, the work runs right away, on the test's own connection, so the test can check its result straight after the request.
 

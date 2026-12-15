@@ -32,7 +32,7 @@ enum Cmd {
     /// Build, migrate, and deploy to staging (or to prod, for apps without staging)
     Deploy,
 
-    /// Create a new app in the workspace, copied from the `demo` app
+    /// Create a new app from the demo template: in a workspace of its own, or added to the workspace you are in
     New {
         /// The new app's crate name, e.g. `blog` (lowercase letters, digits and underscores)
         name: String,
@@ -372,11 +372,17 @@ fn get(opts: &SecretsOpts, environment: &str, key: &str) -> Result<()> {
 
 fn init(project: &Project) -> Result<()> {
     if project.dir.join("MASTER_KEY").is_file() && project.dir.join("secrets.encrypted").is_file() {
-        eprintln!("{} already has a MASTER_KEY and secrets.encrypted", project.name);
+        eprintln!(
+            "{} already has a MASTER_KEY and secrets.encrypted",
+            project.name
+        );
         return Ok(());
     }
     websnob_cli::new_app::write_initial_secrets(&project.dir, &project.name)?;
-    step(&format!("Created {0}/MASTER_KEY and {0}/secrets.encrypted.", project.name));
+    step(&format!(
+        "Created {0}/MASTER_KEY and {0}/secrets.encrypted.",
+        project.name
+    ));
     Ok(())
 }
 
@@ -390,15 +396,44 @@ fn generate_key(path: &PathBuf) -> Result<()> {
     Ok(())
 }
 
+/// Whether to add the app to the workspace at `root`, which `cwd` is only somewhere below: a person is asked, a script is refused.
+fn confirm_parent_workspace(root: &Path, cwd: &Path, name: &str) -> Result<bool> {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
+        return Err(format!(
+            "{} is inside the Cargo workspace at {}: run `websnob new` from {} to add {name} to it, or from a folder outside any workspace",
+            cwd.display(),
+            root.display(),
+            root.display()
+        )
+        .into());
+    }
+    Ok(inquire::Confirm::new(&format!(
+        "Add {name} to the Cargo workspace at {}?",
+        root.display()
+    ))
+    .with_help_message(&format!(
+        "No creates {}/{name} as a workspace of its own",
+        cwd.display()
+    ))
+    .with_default(false)
+    .prompt()?)
+}
+
 fn new_app(name: &str) -> Result<()> {
     use websnob_cli::new_app::{self, TemplateSource};
-    let (root, source, standalone) = match websnob_cli::project::workspace_root() {
-        Ok(root) => {
+    let cwd = std::env::current_dir()?;
+    let workspace = websnob_cli::project::workspace_root().ok();
+    let workspace = match workspace {
+        Some(root) if root != cwd && !confirm_parent_workspace(&root, &cwd, name)? => None,
+        other => other,
+    };
+    let (root, source, standalone) = match workspace {
+        Some(root) => {
             let source = new_app::create(&root, name)?;
             (root, source, false)
         }
-        Err(_) => {
-            let cwd = std::env::current_dir()?;
+        None => {
             let (root, source) = new_app::create_standalone(&cwd, name)?;
             (root, source, true)
         }
@@ -432,21 +467,23 @@ fn new_app(name: &str) -> Result<()> {
     } else {
         format!(" -p {name}")
     };
+    if standalone {
+        steps.push((
+            "git add -A && git commit -m \"New app\"".into(),
+            "the first commit, which /version reports".into(),
+        ));
+    }
     steps.push((
-        format!("cargo test{package}"),
-        format!("creates {name}_test and runs the tests"),
-    ));
-    steps.push((
-        format!("{websnob} reset"),
-        format!("creates {name}_dev from the schema"),
+        format!("cargo run{package}"),
+        format!("creates {name}_dev and serves http://localhost:3000"),
     ));
     steps.push((
         format!("{websnob} seed"),
         "user `admin`, password `password`".into(),
     ));
     steps.push((
-        format!("cargo run{package}"),
-        "serves http://localhost:3000".into(),
+        format!("cargo test{package}"),
+        format!("creates {name}_test and runs the tests"),
     ));
     let width = steps
         .iter()

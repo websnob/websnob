@@ -166,8 +166,10 @@ impl Project {
     }
 
     pub fn master_key_file(&self) -> Result<PathBuf> {
-        self.find_upwards("MASTER_KEY")
-            .ok_or_else(|| "no MASTER_KEY file found — for the demo, run `websnob --project demo secrets init`".into())
+        self.find_upwards("MASTER_KEY").ok_or_else(|| {
+            "no MASTER_KEY file found — for the demo, run `websnob --project demo secrets init`"
+                .into()
+        })
     }
 
     /// `name` in the project dir or one of its ancestors (`MASTER_KEY` lives at the root).

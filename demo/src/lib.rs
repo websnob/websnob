@@ -3,6 +3,7 @@
 pub mod app_error;
 pub mod app_state;
 pub mod handlers;
+pub mod permissions;
 pub mod router;
 pub mod seeds;
 pub mod templates;

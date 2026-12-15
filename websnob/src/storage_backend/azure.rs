@@ -14,6 +14,15 @@ pub struct AzureBlobStorage {
 }
 
 impl AzureBlobStorage {
+    /// Azure storage configured by the `AZURE_STORAGE_ACCOUNT`, `AZURE_STORAGE_KEY` and `AZURE_STORAGE_CONTAINER` secrets.
+    pub fn from_secrets() -> Self {
+        Self::new(
+            crate::secrets::get("AZURE_STORAGE_ACCOUNT"),
+            crate::secrets::get("AZURE_STORAGE_KEY"),
+            crate::secrets::get("AZURE_STORAGE_CONTAINER"),
+        )
+    }
+
     pub fn new(account_name: String, account_key: String, container_name: String) -> Self {
         Self {
             account_name,

@@ -18,7 +18,7 @@ After reading this guide, you will know:
 
 ## A Small Download
 
-When the data is small, a few thousand rows at most, build the file in the handler and answer with it:
+When the data is small, a few thousand rows at most, build the file in the handler and answer with it. The examples write CSV with the [csv](https://docs.rs/csv) crate; add it with `cargo add csv -p blog`:
 
 ```rust
 pub fn export(auth: Auth<Member>, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
@@ -49,9 +49,9 @@ Check permissions like any other read: an export is a list, and must leave out w
 A request is cut off after 30 seconds, and a query after 20. An export of a year of data can take minutes. It would also hold one of the 8 pooled connections for all that time. So a large export takes three routes:
 
 ```rust
-.route("/trips/exports", post(trip_exports::create))
-.route("/trips/exports/{id}", get(trip_exports::show))
-.route("/trips/exports/{id}/download", get(trip_exports::download))
+.route("/loans/exports", post(loan_exports::create))
+.route("/loans/exports/{id}", get(loan_exports::show))
+.route("/loans/exports/{id}/download", get(loan_exports::download))
 ```
 
 1. `create` records the export, starts it in the background and answers right away with its id.
@@ -61,9 +61,9 @@ A request is cut off after 30 seconds, and a query after 20. An export of a year
 The export is a record, so its status survives the request that started it:
 
 ```sql
-CREATE TABLE trip_exports (
+CREATE TABLE loan_exports (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  authority_id BIGINT NOT NULL REFERENCES authorities (id),
+  library_id BIGINT NOT NULL REFERENCES libraries (id),
   filters JSONB NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending',
   file_path TEXT,
@@ -79,16 +79,16 @@ CREATE TABLE trip_exports (
 
 ```rust
 pub fn create(
-    auth: Auth<AuthorityAdmin>,
+    auth: Auth<Librarian>,
     State(source): State<ConnSource>,
     Query(filters): Query<IndexParams>,
     mut conn: DbConn,
 ) -> Result<impl IntoResponse, AppError> {
-    let export = NewTripExport { authority_id: auth.authority_id, filters: json!(filters) }.create(&mut conn)?;
+    let export = NewLoanExport { library_id: auth.library_id, filters: json!(filters) }.create(&mut conn)?;
 
     let export_id = export.id;
-    websnob::db::run_in_background(&source, &mut conn, "trip_export", move |conn| {
-        services::trip_export::run_export(conn, export_id, filters);
+    websnob::db::run_in_background(&source, &mut conn, "loan_export", move |conn| {
+        services::loan_export::run_export(conn, export_id, filters);
     });
 
     Ok(Json(json!({ "id": export.id })))
@@ -99,13 +99,15 @@ The work runs on a thread and a database connection of its own, outside the pool
 
 The service marks the export `processing`, writes the file, then marks it `ready` with the file's path, or `failed` with an error. Catch a panic too, and mark the export failed: otherwise it stays `processing`, and the page waits for it forever.
 
+Work in the background dies with the server, so a deploy or a restart in the middle of an export leaves it `processing` too. Mark exports that have been `processing` for longer than any export takes as `failed`, from a [scheduled job]({{ '/guides/scheduled-jobs.html' | relative_url }}), so the user can start another.
+
 ## Waiting on the Page
 
 `show` answers with the status:
 
 ```rust
-pub fn show(auth: Auth<AuthorityAdmin>, Path(id): Path<i64>, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
-    let export = Permitted::trip_exports(&auth).filter(trip_exports::id.eq(id)).first::<TripExport>(&mut *conn)?;
+pub fn show(auth: Auth<Librarian>, Path(id): Path<i64>, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
+    let export = Permitted::loan_exports(&auth).filter(loan_exports::id.eq(id)).first::<LoanExport>(&mut *conn)?;
     Ok(Json(json!({ "status": export.status.as_str(), "error": export.error })))
 }
 ```
@@ -113,7 +115,7 @@ pub fn show(auth: Auth<AuthorityAdmin>, Path(id): Path<i64>, mut conn: DbConn) -
 A button with `data-poll` does the rest, with no JavaScript of your own:
 
 ```html
-<button data-poll="/trips/exports"
+<button data-poll="/loans/exports"
         data-poll-start="Starting export…"
         data-poll-progress="Generating export…"
         data-poll-ready="Export ready"
@@ -122,7 +124,7 @@ A button with `data-poll` does the rest, with no JavaScript of your own:
 <span class="poll-status"></span>
 ```
 
-On a click, `websnob.js` posts to the URL, with the page's query string, so the export gets the page's filters. Then it asks `/trips/exports/{id}` every 2 seconds, and shows its progress in `.poll-status`. While the status is `pending` or `processing` it keeps asking; at `ready` it shows a link to `/trips/exports/{id}/download`; anything else shows the error.
+On a click, `websnob.js` posts to the URL, with the page's query string, so the export gets the page's filters. Then it asks `/loans/exports/{id}` every 2 seconds, and shows its progress in `.poll-status`. While the status is `pending` or `processing` it keeps asking; at `ready` it shows a link to `/loans/exports/{id}/download`; anything else shows the error.
 
 ## Writing Millions of Rows
 
@@ -132,19 +134,19 @@ Loading every row before writing the file needs memory for all of them. Read in 
 const BATCH_SIZE: i64 = 10_000;
 
 let mut writer = csv::Writer::from_writer(fs::File::create(&path)?);
-let mut cursor: Option<(DateTime<Utc>, Uuid)> = None;
+let mut cursor: Option<(DateTime<Utc>, i64)> = None;
 loop {
-    let mut query = scope.trips().into_boxed();
-    if let Some((last_at, last_uuid)) = cursor {
-        query = query.filter(trips::start_datetime.gt(last_at)
-            .or(trips::start_datetime.eq(last_at).and(trips::trip_uuid.gt(last_uuid))));
+    let mut query = loans::table.filter(loans::library_id.eq(export.library_id)).into_boxed();
+    if let Some((last_at, last_id)) = cursor {
+        query = query.filter(loans::borrowed_at.gt(last_at)
+            .or(loans::borrowed_at.eq(last_at).and(loans::id.gt(last_id))));
     }
     let rows: Vec<ExportRow> = query
-        .order((trips::start_datetime.asc(), trips::trip_uuid.asc()))
+        .order((loans::borrowed_at.asc(), loans::id.asc()))
         .limit(BATCH_SIZE)
         .load(conn)?;
     let Some(last) = rows.last() else { break };
-    cursor = Some((last.start_datetime, last.trip_uuid));
+    cursor = Some((last.borrowed_at, last.id));
     for row in &rows {
         writer.write_record(row.to_record())?;
     }
@@ -153,8 +155,8 @@ writer.flush()?;
 ```
 
 * **Use a cursor, not an offset.** `OFFSET 5000000` makes the database read and skip five million rows for every batch. A cursor starts each batch where the last one ended, using an index on the sort columns. See [Querying]({{ '/guides/querying.html' | relative_url }}).
-* **Sort by something unique.** The cursor needs a total order, so end the sort with a unique column, like `trip_uuid`. With only a timestamp, rows that share one could be skipped or written twice.
-* **Select only the columns you write.** A struct of its own for the export row keeps large columns, like a route's geometry, out of memory.
+* **Sort by something unique.** The cursor needs a total order, so end the sort with a unique column, like `id`. With only a timestamp, rows that share one could be skipped or written twice.
+* **Select only the columns you write.** A struct of its own for the export row keeps large columns, like a book's full description, out of memory.
 
 ## Where the File Goes
 
@@ -165,14 +167,14 @@ With several servers, or files kept for longer, upload the file to storage inste
 `download` checks permissions and the status again, since anyone can type the URL:
 
 ```rust
-pub fn download(auth: Auth<AuthorityAdmin>, Path(id): Path<i64>, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
-    let export = Permitted::trip_exports(&auth).filter(trip_exports::id.eq(id)).first::<TripExport>(&mut *conn)?;
-    if export.status != TripExportStatus::Ready {
+pub fn download(auth: Auth<Librarian>, Path(id): Path<i64>, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
+    let export = Permitted::loan_exports(&auth).filter(loan_exports::id.eq(id)).first::<LoanExport>(&mut *conn)?;
+    if export.status != LoanExportStatus::Ready {
         return Err(WebsnobError::NotFound.into());
     }
     let path = export.file_path.ok_or(WebsnobError::NotFound)?;
     let bytes = std::fs::read(&path).map_err(|_| WebsnobError::NotFound)?;
-    Ok(([("content-type", "text/csv"), ("content-disposition", "attachment; filename=\"trips.csv\"")], bytes))
+    Ok(([("content-type", "text/csv"), ("content-disposition", "attachment; filename=\"loans.csv\"")], bytes))
 }
 ```
 
@@ -184,17 +186,17 @@ In tests, `run_in_background` runs the work right away, on the test's own connec
 #[tokio::test]
 async fn test_export() {
     let mut app = TestApp::new().await;
-    let authority = test_authority(&mut app);
-    NewTrip { authority_uuid: authority.uuid, ..Default::default() }.create(&mut app.conn()).unwrap();
+    let library = test_library(&mut app);
+    NewLoan { library_id: library.id, ..Default::default() }.create(&mut app.conn()).unwrap();
 
-    app.login("authority-admin").post("/trips/exports", Body::empty()).await;
+    app.login("librarian").post("/loans/exports", Body::empty()).await;
     let id = app.json()["id"].as_i64().unwrap();
 
-    app.get(&format!("/trips/exports/{id}")).await;
+    app.get(&format!("/loans/exports/{id}")).await;
     assert_eq!(app.json()["status"], "ready");
 
-    app.get(&format!("/trips/exports/{id}/download")).await;
-    assert!(app.text().contains("start_datetime"));
+    app.get(&format!("/loans/exports/{id}/download")).await;
+    assert!(app.text().contains("borrowed_at"));
 }
 ```
 

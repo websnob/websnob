@@ -132,12 +132,39 @@ pub fn find_or_create_database(database_url: &str) {
 /// The `main` of an app's `seed` binary: runs `seed` on the dev database, and refuses in release builds. Run `websnob reset` first to start from an empty schema.
 pub fn seed_main(seed: fn(&mut PgConnection)) {
     if !cfg!(debug_assertions) {
-        println!("This script is only meant to be run in development mode.");
-        return;
+        eprintln!(
+            "The dev seed only runs in debug builds, so it can never touch a production database."
+        );
+        std::process::exit(1);
     }
     let database_url = crate::secrets::get("DATABASE_URL");
     let mut conn = PgConnection::establish(&database_url).expect("Failed to connect to database");
     seed(&mut conn);
+}
+
+/// Loads `schema_path` into the database if dbmate has never touched it (no `schema_migrations` table), as when the dev server has just created it.
+pub fn load_schema_if_empty(db_url: &str, schema_path: &str) {
+    #[derive(QueryableByName)]
+    struct Loaded {
+        #[diesel(sql_type = diesel::sql_types::Bool)]
+        loaded: bool,
+    }
+
+    let mut conn = PgConnection::establish(db_url).expect("Failed to connect to database");
+    let loaded =
+        diesel::sql_query("SELECT to_regclass('public.schema_migrations') IS NOT NULL AS loaded")
+            .get_result::<Loaded>(&mut conn)
+            .expect("Failed to look for schema_migrations")
+            .loaded;
+    if loaded {
+        return;
+    }
+    if !std::path::Path::new(schema_path).is_file() {
+        println!("The database is empty and there is no {schema_path} to load: run dbmate up");
+        return;
+    }
+    reset_database_schema(db_url, schema_path);
+    println!("Loaded {schema_path} into the empty database");
 }
 
 pub fn reset_database_schema(db_url: &str, schema_path: &str) {
@@ -440,5 +467,47 @@ mod tests {
                 "the next checkout inherited the open transaction"
             );
         });
+    }
+
+    #[test]
+    fn test_load_schema_if_empty_loads_a_new_database_once() {
+        crate::secrets::set_env(crate::secrets::Env::Test);
+        let test_url = crate::secrets::get("DATABASE_URL");
+        let (path, query) = test_url
+            .split_once('?')
+            .map_or((test_url.as_str(), String::new()), |(p, q)| {
+                (p, format!("?{q}"))
+            });
+        let base_url = &path[..path.rfind('/').unwrap()];
+        let name = format!("websnob_load_schema_{}", std::process::id());
+        let url = format!("{base_url}/{name}{query}");
+        let schema = std::env::temp_dir().join(format!("{name}.sql"));
+        std::fs::write(
+            &schema,
+            "CREATE TABLE schema_migrations (version TEXT);\nCREATE TABLE things (id INT);\n",
+        )
+        .unwrap();
+        crate::db::find_or_create_database(&url);
+
+        crate::db::load_schema_if_empty(&url, schema.to_str().unwrap());
+        let mut conn = PgConnection::establish(&url).unwrap();
+        diesel::sql_query("INSERT INTO things VALUES (1)")
+            .execute(&mut conn)
+            .unwrap();
+        crate::db::load_schema_if_empty(&url, schema.to_str().unwrap());
+        let kept = diesel::sql_query("SELECT 1 FROM things")
+            .execute(&mut conn)
+            .unwrap();
+
+        drop(conn);
+        let mut admin = PgConnection::establish(&format!("{base_url}/postgres{query}")).unwrap();
+        diesel::sql_query(format!("DROP DATABASE \"{name}\""))
+            .execute(&mut admin)
+            .unwrap();
+        std::fs::remove_file(&schema).unwrap();
+        assert_eq!(
+            kept, 1,
+            "the second call reloaded the schema over existing data"
+        );
     }
 }

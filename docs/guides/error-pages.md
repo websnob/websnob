@@ -59,7 +59,7 @@ A handler that looks up a record by id gets the same 404 when there's no such re
 
 ## Errors That Stay JSON
 
-A response whose `Content-Type` is `application/json` is left alone. That covers:
+A response whose `Content-Type` is `application/json` is left alone. A request that asks for JSON, with `Accept: application/json`, never gets the page either: an error without a body gets `{ "errors": [{ "message": "Not Found" }] }` instead. That covers:
 
 * **Validation errors**, a 422 with the field errors, which `websnob.js` shows in the form. See [Validations]({{ '/guides/validations.html' | relative_url }}).
 * **Conflicts and forbidden actions** returned as `WebsnobError::Conflict` or `Forbidden`, with their message.

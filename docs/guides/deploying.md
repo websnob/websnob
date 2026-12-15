@@ -41,7 +41,7 @@ That's the whole process. The command:
 
 1. refuses to run if you have uncommitted changes, so what's deployed is always a commit,
 2. checks that the secrets decrypt with the key it's about to upload,
-3. builds the release binary,
+3. builds the release binary for Linux (see [Building for Your Servers]({{ '/guides/installing.html' | relative_url }}#building-for-your-servers)),
 4. creates or updates the servers with Terraform,
 5. runs the database migrations,
 6. uploads the secrets, key, Compose file and Caddyfile,

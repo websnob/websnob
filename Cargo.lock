@@ -2211,7 +2211,7 @@ dependencies = [
 
 [[package]]
 name = "pagesnob"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "http 1.4.0",
  "serde_json",
@@ -3765,7 +3765,7 @@ dependencies = [
 
 [[package]]
 name = "websnob"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "axum-extra",
@@ -3808,11 +3808,11 @@ dependencies = [
 
 [[package]]
 name = "websnob_build"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "websnob_cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -3827,7 +3827,7 @@ dependencies = [
 
 [[package]]
 name = "websnob_macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proc-macro2",
  "quote",

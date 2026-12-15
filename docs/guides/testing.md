@@ -58,6 +58,8 @@ let book = books::table
 assert!(!book.published);
 ```
 
+Diesel's own methods, like `first` and `get_result`, need the connection itself, so they take `&mut *app.conn()`. A function of yours that takes `&mut PgConnection`, like a model's `create`, also accepts `&mut app.conn()`, and the guides write it that way.
+
 ## Creating Records
 
 Give each `New` struct a `Default` with valid values, and a `create` method (see [Models and Diesel]({{ '/guides/models.html' | relative_url }})). A test then sets only the fields it cares about:
@@ -70,7 +72,7 @@ When a column must be unique, give each record a random value, like `format!("Bo
 
 ## Signing In
 
-Before the first test, `blog/src/seeds/test_seed.rs` creates one user, and one session for it, for each database connection the tests use. `login` signs the test in as that user without a request:
+Before the first test, the test seed, the `seed` function in `blog/src/test_config.rs`, creates one user, and one session for it, for each database connection the tests use. `login` signs the test in as that user without a request:
 
 ```rust
 app.login("user").get("/books").await;
@@ -95,7 +97,7 @@ A 422 answers with the errors as JSON:
 
 ```rust
 assert_eq!(app.status(), 422);
-assert_eq!(app.json()["errors"][0]["message"], "Title can't be blank");
+assert_eq!(app.json()["errors"][0]["message"], "Title has already been taken");
 ```
 
 Every page a test loads is also checked for links and forms that lead nowhere. See [Pagesnob]({{ '/guides/pagesnob.html' | relative_url }}) for this and for every method.

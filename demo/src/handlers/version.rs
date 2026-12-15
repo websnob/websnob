@@ -11,6 +11,8 @@ mod tests {
         let mut app = TestApp::new().await;
         app.get("/version").await;
         assert_eq!(app.status(), 200);
-        assert_eq!(app.text().len(), 40); // full sha1 hex length
+        let hash = app.text();
+        // A full sha1, or `unknown` before the first commit.
+        assert!(hash.len() == 40 || hash == "unknown", "{hash}");
     }
 }

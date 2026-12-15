@@ -73,9 +73,15 @@ Errors reach an API client as JSON, with the same shape everywhere:
 | 422 | Invalid input, from the form's rules or a database constraint |
 | 500 | Anything else. Only "Internal error" in release builds; the details go to your logs |
 
-JSON responses don't get the [error page]({{ '/guides/error-pages.html' | relative_url }}). A 401, a 404, a 408 timeout or a panic has no JSON body, so it does get the HTML page: clients should go by the status, and read the body only when it's JSON.
+JSON responses don't get the [error page]({{ '/guides/error-pages.html' | relative_url }}). A 401, a 404, a 408 timeout or a panic has no body of its own; a client that sends `Accept: application/json` gets it in the same shape, `{ "errors": [{ "message": "Not Found" }] }`, and one that doesn't gets the HTML page. Clients should go by the status either way.
 
-Return a `Conflict` when a client resends something it already sent, such as a record with the same unique id. Clients retry after a timeout, and a 409 tells them the first attempt got through.
+Return a `Conflict` when a client resends something it already sent, such as a record with the same unique id. Clients retry after a timeout, and a 409 tells them the first attempt got through. A broken unique constraint is a 422 on its own, like any other constraint, so check for the earlier record first, and answer with the 409 yourself:
+
+```rust
+if books::table.filter(books::external_id.eq(&input.external_id)).count().get_result::<i64>(&mut *conn)? > 0 {
+    return Err(WebsnobError::Conflict("This book was already created".into()).into());
+}
+```
 
 If a client already expects another error shape, add a layer that rewrites failures on its routes, rather than changing each handler.
 
@@ -130,7 +136,7 @@ Give the test seed an API client with a token for each connection, like it has a
 async fn test_create_book_twice() {
     let mut app = TestApp::new().await;
     app.set_header("authorization", format!("Bearer test-api-key-{}", app.index));
-    let body = json!({ "title": "Dune" }).to_string();
+    let body = json!({ "external_id": "dune-1", "title": "Dune" }).to_string();
 
     app.post("/api/books", body.clone().into()).await;
     app.post("/api/books", body.into()).await;

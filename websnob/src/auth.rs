@@ -19,6 +19,9 @@ pub trait Authable: Clone + Send + Sync + 'static {
     /// How long the session cookie lasts; `None` ends it with the browser session.
     const COOKIE_MAX_AGE_HOURS: Option<i64> = None;
 
+    /// Where `authenticate_session` sends a signed-out browser: this account type's sign-in page.
+    const SIGN_IN_PATH: &'static str = "/session/new";
+
     fn authenticate_jar(jar: &CookieJar, conn: &mut PgConnection) -> Option<Self> {
         let token = jar.get("session")?.value();
         Self::authenticate(token, conn).ok()

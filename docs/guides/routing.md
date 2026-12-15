@@ -81,7 +81,7 @@ The paths drop the `{id}`: `GET /session/new` shows the login form, `POST /sessi
 Build a router for each group of routes that share a rule, like "must be logged in", and merge them:
 
 ```rust
-pub fn router(state: AppState) -> Router {
+pub fn router(state: AppState, domain: &'static str) -> Router {
     let guest = Router::new()
         .resource("/session", |r| r.new(session::new).create(session::create).destroy(session::destroy));
 

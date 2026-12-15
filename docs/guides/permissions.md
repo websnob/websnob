@@ -107,7 +107,7 @@ Anything filtered or sorted afterwards stays within what the user may see.
 
 ## Forgetting Is an Error
 
-The `#[websnob::permit]` attribute marks the request as checked whenever one of its functions is called. Add the `ensure_permissions_checked` layer to the routes that need permissions:
+The `#[websnob::permit]` attribute marks the request as checked whenever one of its functions is called. The `ensure_permissions_checked` layer refuses a response from a handler that called none. A new app has it on every signed-in route, with a `permissions.rs` whose rules let every signed-in user at every item; change them when your records get owners:
 
 ```rust
 let authenticated = Router::new()

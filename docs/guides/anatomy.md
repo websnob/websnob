@@ -29,7 +29,7 @@ blog/
   MASTER_KEY                the key for them, never committed
   websnob.toml              how the CLI reaches your servers
   migrations/               SQL migrations: users, sessions and items
-  views/                    Tera templates
+  views/                    Tera templates, with components/_file_upload.html for File Uploads
   translations/             TOML translation files
   static/                   the favicon, and Tailwind CSS and DaisyUI in vendor/
   infrastructure/           Terraform, Docker Compose and Caddy files
@@ -40,6 +40,7 @@ blog/
     router.rs               every route, and the middleware around them
     app_error.rs            the error type, and constraint messages
     templates.rs            variables every template gets, like current_user
+    permissions.rs          who may do what with each record
     handlers/               one file per resource: items, session, and the home, health, version and 404 pages
     seeds.rs                example data for development
     bin/seed.rs             the binary `websnob seed` runs
@@ -55,7 +56,7 @@ blog_models/
 
 The models are a crate of their own because Diesel's derives are slow to compile. Changing a handler or a template doesn't compile them again. See [Models and Diesel]({{ '/guides/models.html' | relative_url }}).
 
-The app grows more files as it needs them: `permissions.rs` for [Permissions]({{ '/guides/permissions.html' | relative_url }}), `scheduler.rs` for [Scheduled Jobs]({{ '/guides/scheduled-jobs.html' | relative_url }}), a `seeds/` folder in place of `seeds.rs` for [Seed Data]({{ '/guides/seeds.html' | relative_url }}), and a `blog_load_tests` crate for [Performance]({{ '/guides/performance.html' | relative_url }}).
+The app grows more files as it needs them: `scheduler.rs` for [Scheduled Jobs]({{ '/guides/scheduled-jobs.html' | relative_url }}), a `seeds/` folder in place of `seeds.rs` for [Seed Data]({{ '/guides/seeds.html' | relative_url }}), and a `blog_load_tests` crate for [Performance]({{ '/guides/performance.html' | relative_url }}).
 
 ## The App's Facts
 
@@ -159,6 +160,7 @@ pub fn router(state: AppState, domain: &'static str) -> Router {
                 .update(items::update)
                 .destroy(items::destroy)
         })
+        .layer(middleware::from_fn(ensure_permissions_checked))
         .layer(middleware::from_fn_with_state(state.clone(), authenticate_session::<User>));
 
     let router = Router::new()
@@ -175,7 +177,7 @@ pub fn router(state: AppState, domain: &'static str) -> Router {
 }
 ```
 
-`identify_session` lets the guest pages know who is signed in, if anyone, without requiring it. `authenticate_session` turns away everyone who isn't. `/static` serves the app's static files, falling back to websnob's own, like `websnob.js`; `/static-<git hash>` serves the same files with a cache header that keeps them for a year. See [Routing and Resources]({{ '/guides/routing.html' | relative_url }}), [Authentication]({{ '/guides/authentication.html' | relative_url }}) and [Permissions]({{ '/guides/permissions.html' | relative_url }}).
+`identify_session` lets the guest pages know who is signed in, if anyone, without requiring it. `authenticate_session` turns away everyone who isn't, sending a page load to the sign-in page. `ensure_permissions_checked` refuses a response from a handler that never checked a permission. `/static` serves the app's static files, falling back to websnob's own, like `websnob.js`; `/static-<git hash>` serves the same files with a cache header that keeps them for a year. See [Routing and Resources]({{ '/guides/routing.html' | relative_url }}), [Authentication]({{ '/guides/authentication.html' | relative_url }}) and [Permissions]({{ '/guides/permissions.html' | relative_url }}).
 
 ## The Middleware
 
@@ -186,18 +188,18 @@ pub fn router(state: AppState, domain: &'static str) -> Router {
 | Monitoring | Times the whole request, and reports failures |
 | Request id | Gives the request an `x-request-id`, and returns it in the response |
 | Logging | Logs the method, path, status and duration |
-| Host check | Refuses hosts other than your `DOMAIN` |
-| HTTPS | Refuses plain HTTP, and adds HSTS |
-| Secure cookies | Marks every cookie `Secure` |
+| Host check | Refuses hosts other than your `DOMAIN` (release builds only) |
+| HTTPS | Refuses plain HTTP, and adds HSTS (release builds only) |
+| Secure cookies | Marks every cookie `Secure` (release builds only) |
 | Security headers | Refuses framing by other sites, stops content sniffing |
-| CORS | Keeps scripts on other sites from reading responses |
+| CORS | Keeps scripts on other sites from reading responses (permissive in development) |
 | Same-origin writes | Refuses writes a browser sends from another site |
 | Timeout | Answers with a 408 after 30 seconds |
 | Flash messages | Reads and clears the flash cookie |
-| Error page | Renders `views/error.html` for an error without a body |
+| Error page | Renders `views/error.html` for an error without a body, or JSON for a request that asks for it |
 | Panics | Turns a panic into a 500 |
 
-There's no setting to turn any of them off. See [Security Defaults]({{ '/guides/security.html' | relative_url }}) and [Error Pages]({{ '/guides/error-pages.html' | relative_url }}).
+There's no setting to turn any of them off. The ones marked release builds only are skipped in development and debug-build tests, so the app works on `http://localhost`; see [Security Defaults]({{ '/guides/security.html' | relative_url }}). See [Security Defaults]({{ '/guides/security.html' | relative_url }}) and [Error Pages]({{ '/guides/error-pages.html' | relative_url }}).
 
 ## Handlers Run on a Thread Pool
 

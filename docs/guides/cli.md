@@ -23,7 +23,7 @@ Run `websnob` from anywhere in the workspace. It acts on the workspace's `defaul
 $ websnob --project shop deploy
 ```
 
-The environments are `dev` and `test` locally, and `prod` on a server, plus `staging` when `websnob.toml` turns it on. A command that takes `--env` asks for one when you leave it out, unless there's only one to choose. Commands that work on the local database too call it `local`. See [Multiple Apps in One Workspace]({{ '/guides/multiple-apps.html' | relative_url }}).
+The environments are `dev` and `test` locally, and `prod` on a server, plus `staging` when `websnob.toml` turns it on. A command that takes `--env` asks for one when you leave it out, unless there's only one to choose. Commands that work on the local database too call it `local`: it's the same database as `dev`, the name `secrets exec dev` uses, seen from your machine rather than from a server. See [Multiple Apps in One Workspace]({{ '/guides/multiple-apps.html' | relative_url }}).
 
 `websnob help <command>` shows every option of a command.
 
@@ -31,7 +31,7 @@ The environments are `dev` and `test` locally, and `prod` on a server, plus `sta
 
 | Command | What it does |
 |---|---|
-| `websnob new <name>` | Copies the `demo` template to a new app and its models crate in the workspace, with a new `MASTER_KEY` and settings. Uses the workspace's own `demo/` if it has one, otherwise the copy built into `websnob`. See [Getting Started]({{ '/guides/getting-started.html' | relative_url }}). |
+| `websnob new <name>` | Copies the `demo` template to a new app and its models crate, with a new `MASTER_KEY` and settings. Outside a workspace, it makes `<name>/` a workspace and git repository of its own; at a workspace's root, it adds the app there. Uses the workspace's own `demo/` if it has one, otherwise the copy built into `websnob`. See [Getting Started]({{ '/guides/getting-started.html' | relative_url }}). |
 
 ## The Local Database
 

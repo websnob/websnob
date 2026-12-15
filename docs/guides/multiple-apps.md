@@ -30,7 +30,7 @@ shop_models/
 
 Each app is a crate with its own models crate, and everything it needs in its own folder: views, static files, translations, migrations, secrets and infrastructure. Apps share nothing but the code you choose to put in a shared crate.
 
-Add a new app to the workspace with `websnob new` from the workspace folder, or by listing its crates in the workspace's `members`.
+Add a new app to the workspace with `websnob new` from the workspace folder, or by listing its crates in the workspace's `members`. From a folder further down, `websnob new` asks first whether to add the app to the workspace or to make a workspace of its own, and from a script it refuses.
 
 ## Choosing the App
 
@@ -68,6 +68,9 @@ default-members = ["blog"]
 user = "deploy"
 ssh_key = "~/.ssh/id_ed25519"
 staging = true
+
+[build]
+target = "x86_64-unknown-linux-musl"
 ```
 
-Every key is optional.
+Every key is optional. `build.target` is the platform of the binary `deploy` builds; see [Installing Websnob]({{ '/guides/installing.html' | relative_url }}#building-for-your-servers).

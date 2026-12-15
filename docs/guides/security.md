@@ -53,7 +53,7 @@ Passwords are hashed with bcrypt.
 
 **SQL is parameterized.** Diesel's queries send values separately from the SQL. When you write raw SQL with `sql_query`, pass values with `.bind`, never with `format!`.
 
-**Permissions are enforced.** A handler behind `ensure_permissions_checked` that returns a page without checking a permission is refused. See [Permissions]({{ '/guides/permissions.html' | relative_url }}).
+**Permissions are enforced.** A handler behind `ensure_permissions_checked` that returns a page without checking a permission is refused. A new app puts every signed-in route behind it. See [Permissions]({{ '/guides/permissions.html' | relative_url }}).
 
 **Input is validated.** `JsonOrForm` rejects a body that doesn't fit its struct, or fails its validations, before the handler runs.
 
@@ -73,3 +73,6 @@ Passwords are hashed with bcrypt.
 * Validate what a request may change: a hidden field, like an owner id, can be edited by the user.
 * Keep `MASTER_KEY` out of the repository and out of chats.
 * Update dependencies: `cargo update`, then run the tests.
+* Limit sign-in attempts. Websnob doesn't throttle them, so put a rate limit on `POST /session`, in Caddy or in the app, before guessing passwords becomes cheap.
+* Delete expired sessions. A session stops working when `authenticate` says it has expired, but its row stays; delete old rows with a [scheduled job]({{ '/guides/scheduled-jobs.html' | relative_url }}).
+* Keep database dumps private. A dump holds password hashes and session tokens, and `websnob dump` writes it to `/tmp`, so on a shared machine run `chmod 600` on it, and delete it when you're done.

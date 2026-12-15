@@ -25,7 +25,7 @@ pub trait WebsnobState: Clone + Send + Sync + 'static {
     fn before_serve(&self, _database_url: &str) {}
 }
 
-/// Serves the app on port 3000 for the `DOMAIN` in its secrets, creating its database if needed.
+/// Serves the app on port 3000 for the `DOMAIN` in its secrets, creating its database if needed (and, in debug builds, loading schema.sql into it).
 pub fn run<S: WebsnobState>() {
     let _monitoring = crate::monitoring_backend::init(S::APP.git_hash);
     tracing_subscriber::registry()
@@ -41,6 +41,12 @@ async fn _serve<S: WebsnobState>() {
     let domain: &'static str = crate::secrets::get("DOMAIN").leak();
     let database_url = crate::secrets::get("DATABASE_URL");
     crate::db::find_or_create_database(&database_url);
+    if cfg!(debug_assertions) {
+        let models = std::path::Path::new(S::APP.manifest_dir)
+            .with_file_name(format!("{}_models", S::APP.name));
+        let schema = models.join("src/schema.sql");
+        crate::db::load_schema_if_empty(&database_url, &schema.to_string_lossy());
+    }
 
     let conn = ConnSource::Pool(crate::db::create_pool(&database_url));
     let state = S::new(conn, Templates::load(S::APP));

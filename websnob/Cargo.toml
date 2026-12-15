@@ -1,6 +1,6 @@
 [package]
 name = "websnob"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "A Rust CRUD framework optimized for fast tests: sync handlers, real-database integration tests, minimal JavaScript."
 license = "MIT OR Apache-2.0"
@@ -35,10 +35,10 @@ include_dir = { version = "0.7", features = ["glob"] }
 tower = { version = "0.4", features = ["util"] }
 tower-http = { version = "0.6.8", features = ["catch-panic", "cors", "fs", "request-id", "set-header", "trace"] }
 http-body-util = "0.1"
-websnob_cli = { version = "0.1.0", path = "../websnob_cli", default-features = false }
+websnob_cli = { version = "0.2.0", path = "../websnob_cli", default-features = false }
 toml = "1.1.2"
-pagesnob = { version = "0.1.0", path = "../pagesnob" }
-websnob_macros = { version = "0.1.0", path = "../websnob_macros" }
+pagesnob = { version = "0.2.0", path = "../pagesnob" }
+websnob_macros = { version = "0.2.0", path = "../websnob_macros" }
 hmac = "0.12"
 sha2 = "0.10"
 base64 = "0.22"

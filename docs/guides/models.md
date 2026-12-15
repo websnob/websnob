@@ -200,11 +200,19 @@ Keeping the two apart costs a struct and a conversion. It's worth it because the
 
 * **The types differ.** The table stores a moment, `published_at`, but a date input sends a day, `published_on`. Which moment a day means depends on a time zone, so the conversion belongs in code, not in the parser. See [Forms]({{ '/guides/forms.html' | relative_url }}).
 * **The form has fields the table doesn't**, like a list of tag checkboxes, a "Publish" button or a password confirmation.
-* **The table has columns the user must not set**, like `owner_id`. If `NewBook` could be deserialized from a request, any user could post `owner_id=42` and create a book owned by someone else. A form can only carry the fields it declares, and the handler passes in the rest, so `into_new` takes them as arguments:
+* **The table has columns the user must not set**, like `owner_id`. If `NewBook` could be deserialized from a request, any user could post `owner_id=42` and create a book owned by someone else. A form can only carry the fields it declares, and the handler passes in the rest, so `into_new` takes them as arguments.
 
-  ```rust
-  let new_book = form.into_new(auth.id); // with `pub fn into_new(self, owner_id: i64) -> NewBook`
-  ```
+For that last case, `into_new` gets an argument for each column the handler fills in:
+
+```rust
+impl BookForm {
+    pub fn into_new(self, owner_id: i64) -> NewBook {
+        NewBook { title: self.title, owner_id, published_at: self.published_on.map(_start_of_utc_day) }
+    }
+}
+
+let new_book = form.into_new(auth.id);
+```
 
 The validation rules live on the forms, because they check what the user sent. See [Validations]({{ '/guides/validations.html' | relative_url }}).
 

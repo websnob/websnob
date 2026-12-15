@@ -6,6 +6,7 @@ pub mod date_ext;
 pub mod db;
 pub mod deserialize;
 pub mod error;
+pub mod file_attachments;
 pub mod flash;
 pub mod json_or_form;
 pub mod middlewares;

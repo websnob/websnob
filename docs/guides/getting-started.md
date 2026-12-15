@@ -26,9 +26,16 @@ $ websnob new blog
 $ cd blog
 ```
 
-This creates a `blog` folder holding a Cargo workspace with two crates: `blog`, the web application, and `blog_models`, its models, with every `demo` renamed to `blog`. They take the Websnob crates from crates.io. It also generates a `MASTER_KEY` and an encrypted settings file with a development and a test database URL. [Anatomy of an App]({{ '/guides/anatomy.html' | relative_url }}) walks through every file.
+This creates a `blog` folder holding a Cargo workspace with two crates: `blog`, the web application, and `blog_models`, its models, with every `demo` renamed to `blog`. They take the Websnob crates from crates.io. It also generates `blog/MASTER_KEY` and `blog/secrets.encrypted`, an encrypted settings file with a development and a test database URL. The `.gitignore` keeps `MASTER_KEY` out of git: keep a copy somewhere safe, because without it the secrets can't be read. [Anatomy of an App]({{ '/guides/anatomy.html' | relative_url }}) walks through every file.
 
-The template is built into the `websnob` command. Run inside an existing workspace, `websnob new` adds the two crates to it instead, and when that workspace has a `demo/` folder of its own, copies that, so changes you make to the demo show up in the next new app. See [Multiple Apps in One Workspace]({{ '/guides/multiple-apps.html' | relative_url }}).
+The `blog` folder is a new git repository. Make the first commit now, so that `/version` reports it:
+
+```bash
+$ git add -A
+$ git commit -m "New app"
+```
+
+The template is built into the `websnob` command. Run from the root of an existing workspace, `websnob new` adds the two crates to it instead, and when that workspace has a `demo/` folder of its own, copies that, so changes you make to the demo show up in the next new app. Run from a folder somewhere below a workspace, it asks whether to add the app to that workspace or to make a workspace of its own. See [Multiple Apps in One Workspace]({{ '/guides/multiple-apps.html' | relative_url }}).
 
 The new app isn't empty. It has users who can sign in and out, a list of items to create, edit and delete, and tests for all of it. Use it as a working example while you add your own resources, and delete the items when you no longer need them.
 
@@ -42,7 +49,7 @@ Start the server:
 $ cargo run
 ```
 
-The first start creates the development database. Open http://localhost:3000 and you will see the welcome page. To have someone to sign in as, and a few items to look at, seed the database:
+The first start creates the development database and loads the schema into it. Open http://localhost:3000 and you will see the welcome page. To have someone to sign in as, and a few items to look at, seed the database:
 
 ```bash
 $ websnob seed
@@ -131,7 +138,7 @@ mod book;
 pub use book::*;
 ```
 
-What the user submits is a separate struct, the form, with the validation rules:
+What the user submits is a separate struct, the form, with the validation rules. Add it to `book.rs` too:
 
 ```rust
 #[derive(serde::Deserialize, garde::Validate)]
@@ -155,61 +162,105 @@ The unique constraint needs a message a user can read. Add it to `CONSTRAINTS` i
 
 `items_name_unique` and the other constraints of the items are already there, which shows the pattern. See [Models and Diesel]({{ '/guides/models.html' | relative_url }}) and [Validations]({{ '/guides/validations.html' | relative_url }}).
 
+## Permissions
+
+The routes for signed-in users are behind the `ensure_permissions_checked` layer: a handler that answers without checking a permission gets a 403 instead, so a forgotten check fails its test rather than showing someone data they shouldn't see. The rules live in `blog/src/permissions.rs`. For now, every signed-in user may do anything with any book. Add these functions to the `impl` blocks already there, next to the items':
+
+```rust
+// in `impl Permit`
+pub fn book(_book: &Book, _auth: &User) -> Permissions {
+    Permissions::new().allow("read", true).allow("write", true)
+}
+
+pub fn new_book(_auth: &User) -> Permissions {
+    Permissions::new().allow("write", true)
+}
+
+// in `impl Permitted`
+pub fn books(_auth: &User) -> books::BoxedQuery<'static, Pg> {
+    books::table.into_boxed()
+}
+```
+
+And change the two imports at the top of the file to take in books too:
+
+```rust
+use crate::models::{Book, Item, User};
+use crate::schema::{books, items};
+```
+
+See [Permissions]({{ '/guides/permissions.html' | relative_url }}).
+
 ## Handlers
 
-Add `blog/src/handlers/books.rs`, with one function per action. Handlers are plain, synchronous functions:
+Add `blog/src/handlers/books.rs`, with one function per action. Handlers are plain, synchronous functions. Each one takes the signed-in user, `Auth<User>`, and checks a permission before it answers:
 
 ```rust
 use axum::extract::Path;
 use axum::response::{IntoResponse, Response};
-use axum_extra::extract::cookie::CookieJar;
 use diesel::prelude::*;
 use serde_json::json;
+use websnob::auth::Auth;
+use websnob::axum_extra::extract::cookie::CookieJar;
 use websnob::db::DbConn;
 use websnob::flash::redirect_with_flash;
 use websnob::json_or_form::JsonOrForm;
 
 use crate::app_error::AppError;
-use crate::models::{Book, BookForm};
+use crate::models::{Book, BookForm, User};
+use crate::permissions::{Permit, Permitted};
 use crate::schema::books;
 use crate::templates::Templates;
 
-pub fn index(templates: Templates, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
-    let books = books::table.order(books::title).load::<Book>(&mut *conn)?;
+pub fn index(auth: Auth<User>, templates: Templates, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
+    let books = Permitted::books(&auth).order(books::title).load::<Book>(&mut *conn)?;
     Ok(templates.html("books/index.html", json!({ "books": books })))
 }
 
-pub fn new(templates: Templates) -> impl IntoResponse {
+pub fn new(auth: Auth<User>, templates: Templates) -> impl IntoResponse {
+    Permit::new_book(&auth).checked();
     templates.html("books/new.html", &())
 }
 
-pub fn create(jar: CookieJar, mut conn: DbConn, JsonOrForm(form): JsonOrForm<BookForm>) -> Result<Response, AppError> {
+pub fn create(
+    jar: CookieJar,
+    auth: Auth<User>,
+    mut conn: DbConn,
+    JsonOrForm(form): JsonOrForm<BookForm>,
+) -> Result<Response, AppError> {
+    Permit::new_book(&auth).check("write")?;
     form.into_new().create(&mut *conn)?;
     Ok(redirect_with_flash(jar, "/books", "Book created."))
 }
 
-pub fn edit(Path(id): Path<i64>, templates: Templates, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
+pub fn edit(Path(id): Path<i64>, auth: Auth<User>, templates: Templates, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
     let book = books::table.find(id).first::<Book>(&mut *conn)?;
+    Permit::book(&book, &auth).check("write")?;
     Ok(templates.html("books/edit.html", json!({ "book": book })))
 }
 
 pub fn update(
     jar: CookieJar,
     Path(id): Path<i64>,
+    auth: Auth<User>,
     mut conn: DbConn,
     JsonOrForm(form): JsonOrForm<BookForm>,
 ) -> Result<Response, AppError> {
+    let book = books::table.find(id).first::<Book>(&mut *conn)?;
+    Permit::book(&book, &auth).check("write")?;
     diesel::update(books::table.find(id)).set(&form.into_new()).get_result::<Book>(&mut *conn)?;
     Ok(redirect_with_flash(jar, "/books", "Book updated."))
 }
 
-pub fn destroy(jar: CookieJar, Path(id): Path<i64>, mut conn: DbConn) -> Result<Response, AppError> {
+pub fn destroy(jar: CookieJar, Path(id): Path<i64>, auth: Auth<User>, mut conn: DbConn) -> Result<Response, AppError> {
+    let book = books::table.find(id).first::<Book>(&mut *conn)?;
+    Permit::book(&book, &auth).check("write")?;
     diesel::delete(books::table.find(id)).get_result::<Book>(&mut *conn)?;
     Ok(redirect_with_flash(jar, "/books", "Book deleted."))
 }
 ```
 
-Invalid input never reaches `create`: `JsonOrForm` validates the form first and answers with a 422. A duplicate title gets past the form, and the database refuses it; the `?` turns that into a 422 with the message from `CONSTRAINTS`. An unknown `id` becomes a 404. See [Handlers]({{ '/guides/handlers.html' | relative_url }}).
+`new` only shows an empty form, so it records the check with `checked()` instead of refusing anyone; `create` is where the rule is enforced. Invalid input never reaches `create`: `JsonOrForm` validates the form first and answers with a 422. A duplicate title gets past the form, and the database refuses it; the `?` turns that into a 422 with the message from `CONSTRAINTS`. An unknown `id` becomes a 404. See [Handlers]({{ '/guides/handlers.html' | relative_url }}).
 
 ## Routes
 
@@ -241,20 +292,22 @@ Add `blog/views/books/index.html`:
 ```html
 {% raw %}{% extends "base.html" %}
 
-{% block title %}Books - Blog{% endblock %}
+{% block title %}Books - {{ app_name }}{% endblock %}
 
 {% block content %}
-  <h1>Books</h1>
-  <a href="/books/new">New Book</a>
+  <div class="flex justify-between items-center mb-4">
+    <h1 class="text-2xl font-bold">Books</h1>
+    <a href="/books/new" class="btn btn-primary btn-sm">New Book</a>
+  </div>
 
-  <table>
+  <table class="table">
     {% for book in books %}
       <tr>
         <td>{{ book.title }}</td>
-        <td><a href="/books/{{ book.id }}/edit">Edit</a></td>
+        <td><a href="/books/{{ book.id }}/edit" class="btn btn-ghost btn-xs">Edit</a></td>
         <td>
           <form data-method="DELETE" action="/books/{{ book.id }}">
-            <button type="submit">Delete</button>
+            <button type="submit" class="btn btn-error btn-xs">Delete</button>
           </form>
         </td>
       </tr>
@@ -268,21 +321,42 @@ And `blog/views/books/new.html`:
 ```html
 {% raw %}{% extends "base.html" %}
 
-{% block content %}
-  <h1>New Book</h1>
-  <form method="POST" action="/books">
-    <label for="title">Title</label>
-    <input type="text" id="title" name="title" required>
-    <span class="hidden" id="title-error"></span>
+{% block title %}New Book - {{ app_name }}{% endblock %}
 
-    <button type="submit">Create</button>
+{% block content %}
+  <h1 class="text-2xl font-bold mb-4">New Book</h1>
+  <form method="POST" action="/books" class="max-w-md space-y-4">
+    <label class="label" for="title">Title</label>
+    <input type="text" id="title" name="title" class="input input-bordered w-full" required>
+    <span class="label text-error text-xs hidden" id="title-error"></span>
+
+    <button type="submit" class="btn btn-primary">Create</button>
   </form>
 {% endblock %}{% endraw %}
 ```
 
-The items' templates in `blog/views/items/` show the same pages styled with DaisyUI, with search, sorting and pagination. `edit.html` is the same form, with `data-method="PUT"`, `action="/books/{{ book.id }}"`, the title filled in and an "Update" button. See [Templates and Layouts]({{ '/guides/templates.html' | relative_url }}) and [Forms]({{ '/guides/forms.html' | relative_url }}).
+And `blog/views/books/edit.html`, the same form for an existing book:
 
-To find the page, add a link to the navigation bar in `blog/views/base.html`, next to the one to the items:
+```html
+{% raw %}{% extends "base.html" %}
+
+{% block title %}Edit Book - {{ app_name }}{% endblock %}
+
+{% block content %}
+  <h1 class="text-2xl font-bold mb-4">Edit Book</h1>
+  <form data-method="PUT" action="/books/{{ book.id }}" class="max-w-md space-y-4">
+    <label class="label" for="title">Title</label>
+    <input type="text" id="title" name="title" value="{{ book.title }}" class="input input-bordered w-full" required>
+    <span class="label text-error text-xs hidden" id="title-error"></span>
+
+    <button type="submit" class="btn btn-primary">Update</button>
+  </form>
+{% endblock %}{% endraw %}
+```
+
+The classes come from Tailwind CSS and DaisyUI, which ship with the app, so there's nothing to build. Each form has a hidden `title-error` span: when the server answers with a 422, Websnob's JavaScript puts the message there and shows it. The items' templates in `blog/views/items/` add search, sorting and pagination. See [Templates and Layouts]({{ '/guides/templates.html' | relative_url }}) and [Forms]({{ '/guides/forms.html' | relative_url }}).
+
+To find the page, add a link to the navigation bar in `blog/views/base.html`, next to the one to the items. It's inside `{% raw %}{% if current_user %}{% endraw %}`, so it shows only when you're signed in:
 
 ```html
 {% raw %}<li><a href="/books">Books</a></li>{% endraw %}
@@ -376,7 +450,7 @@ mod tests {
     async fn test_signed_out() {
         let mut app = TestApp::new().await;
         app.get("/books").await;
-        assert_eq!(app.status(), 401);
+        assert!(app.has_button("Sign in"));
     }
 }
 ```
@@ -387,7 +461,7 @@ Run them:
 $ cargo test books::
 ```
 
-The tests run against a real PostgreSQL database, each in a transaction that's rolled back at the end, so they don't see each other's books. They also check that every link and form on every page they load leads to a real route. See [Testing Websnob Applications]({{ '/guides/testing.html' | relative_url }}).
+The tests run against a real PostgreSQL database, each in a transaction that's rolled back at the end, so they don't see each other's books. They also check that every link and form on every page they load leads to a real route. `test_signed_out` ends on the sign-in page: a signed-out visitor who opens a page for signed-in users is sent there, and back to the page after signing in. See [Testing Websnob Applications]({{ '/guides/testing.html' | relative_url }}).
 
 ## Where Next
 

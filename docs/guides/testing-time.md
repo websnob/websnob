@@ -38,7 +38,7 @@ async fn test_session_expires_after_a_day() {
 
     websnob::clock::NOW.scope(tomorrow, app.login("user").get("/books")).await;
 
-    assert_eq!(app.status(), 401);
+    assert!(app.has_button("Sign in"));
 }
 ```
 

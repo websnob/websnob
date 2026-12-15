@@ -115,5 +115,6 @@ After each page loads, every link and form action on it that starts with `/` is 
 Pagesnob is a separate crate with no dependency on the rest of Websnob. Its command-line tool prints what it finds in a page, which helps when a test can't find a field:
 
 ```
-$ cargo run -p pagesnob -- page.html
+$ cargo install pagesnob
+$ pagesnob page.html
 ```

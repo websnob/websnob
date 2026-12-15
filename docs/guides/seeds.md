@@ -35,15 +35,12 @@ A new app starts smaller: `dev_seed` is in `blog/src/seeds.rs`, and the test see
 `websnob seed` runs the app's `seed` binary, which calls `dev_seed` on the development database:
 
 ```rust
-#[cfg(debug_assertions)]
 fn main() {
-    let database_url = websnob::secrets::get("DATABASE_URL");
-    let mut conn = PgConnection::establish(&database_url).expect("Failed to connect to database");
-    blog::seeds::dev_seed(&mut conn);
+    websnob::db::seed_main(blog::seeds::dev_seed);
 }
 ```
 
-`dev_seed` is only compiled into debug builds, so it can never run against production. To start from a clean database:
+`seed_main` connects to the development database and runs the seed. In a release build it refuses, and exits with an error, so `dev_seed` can never run against production. To start from a clean database:
 
 ```bash
 $ websnob reset

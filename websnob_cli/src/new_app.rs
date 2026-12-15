@@ -359,6 +359,20 @@ fn _use_published_framework(files: &mut [TemplateFile], version: &str) {
     }
 }
 
+/// Makes `root` a git repository, unless it is already inside one or git is missing: the build reads the commit from it.
+fn git_init(root: &Path) {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .output()
+    };
+    if !git(&["rev-parse", "--is-inside-work-tree"]).is_ok_and(|out| out.status.success()) {
+        let _ = git(&["init", "-q"]);
+    }
+}
+
 /// Creates `<parent>/<name>` as a workspace of its own around the new app, for `websnob new` outside a workspace.
 pub fn create_standalone(parent: &Path, name: &str) -> Result<(PathBuf, TemplateSource)> {
     validate_name(name)?;
@@ -370,7 +384,10 @@ pub fn create_standalone(parent: &Path, name: &str) -> Result<(PathBuf, Template
     std::fs::write(root.join("Cargo.toml"), standalone_manifest(name))?;
     std::fs::write(root.join(".gitignore"), STANDALONE_GITIGNORE)?;
     match create(&root, name) {
-        Ok(source) => Ok((root, source)),
+        Ok(source) => {
+            git_init(&root);
+            Ok((root, source))
+        }
         Err(e) => {
             let _ = std::fs::remove_dir_all(&root);
             Err(e)
@@ -696,6 +713,7 @@ mod tests {
         );
         assert!(root.join("blog/src/main.rs").is_file());
         assert!(root.join("blog/MASTER_KEY").is_file());
+        assert!(root.join(".git").is_dir());
         let version = format!("version = \"{}\"", env!("CARGO_PKG_VERSION"));
         for krate in ["blog", "blog_models"] {
             let manifest = std::fs::read_to_string(root.join(krate).join("Cargo.toml")).unwrap();

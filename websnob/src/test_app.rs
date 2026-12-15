@@ -50,7 +50,10 @@ pub trait TestConfigTrait {
 fn app_name() -> String {
     std::env::var("CARGO_PKG_NAME").unwrap_or_else(|_| {
         let dir = std::env::current_dir().expect("No current directory");
-        dir.file_name().expect("Current directory has no name").to_string_lossy().into_owned()
+        dir.file_name()
+            .expect("Current directory has no name")
+            .to_string_lossy()
+            .into_owned()
     })
 }
 
@@ -60,8 +63,16 @@ fn pick_encoding() -> pagesnob::Encoding {
     match std::env::var("PAGESNOB_ENCODING").ok().as_deref() {
         Some("json") => pagesnob::Encoding::Json,
         Some("form") => pagesnob::Encoding::Form,
-        _ if rand::random::<bool>() => pagesnob::Encoding::Json,
-        _ => pagesnob::Encoding::Form,
+        Some(other) => panic!("PAGESNOB_ENCODING must be `json` or `form`, not `{other}`"),
+        None if rand::random::<bool>() => pagesnob::Encoding::Json,
+        None => pagesnob::Encoding::Form,
+    }
+}
+
+fn encoding_name(encoding: pagesnob::Encoding) -> &'static str {
+    match encoding {
+        pagesnob::Encoding::Json => "json",
+        pagesnob::Encoding::Form => "form",
     }
 }
 
@@ -182,8 +193,21 @@ pub struct TestApp<C: TestConfigTrait> {
     headers: HeaderMap,
     cookies: CookieJar,
     response: Option<Response<pagesnob::Html>>,
+    encoding: pagesnob::Encoding,
     _lease: Lease,
     _marker: PhantomData<C>,
+}
+
+// A failing test says which encoding it sent its forms in, so the failure can be repeated.
+impl<C: TestConfigTrait> Drop for TestApp<C> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!(
+                "This test sent its forms as {0}. Repeat it with PAGESNOB_ENCODING={0}.",
+                encoding_name(self.encoding)
+            );
+        }
+    }
 }
 
 impl<C: TestConfigTrait> TestApp<C> {
@@ -199,7 +223,8 @@ impl<C: TestConfigTrait> TestApp<C> {
         // Exercise both request encodings the browser can send: pick one per test so the whole
         // suite covers the JSON and form-urlencoded server paths. Set `PAGESNOB_ENCODING=json|form`
         // to pin it when reproducing a failure.
-        pagesnob::set_encoding(pick_encoding());
+        let encoding = pick_encoding();
+        pagesnob::set_encoding(encoding);
 
         let lease = test_harness.pool.checkout().await;
         let slot = lease.conn.clone();
@@ -219,6 +244,7 @@ impl<C: TestConfigTrait> TestApp<C> {
                 .collect(),
             cookies: CookieJar::default(),
             response: None,
+            encoding,
             app_service: test_harness.router.clone().into_service::<Body>(),
             _lease: lease,
             _marker: PhantomData,

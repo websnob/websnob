@@ -1,0 +1,15 @@
+{#- A file field that uploads straight to storage; see the File Uploads guide. Set `upload_prefix` before including it, and `upload_url` if the app's route isn't /file-attachments/upload-url. -#}
+<fieldset class="fieldset" data-file-upload
+         data-file-upload-url="{{ upload_url | default(value="/file-attachments/upload-url") }}"
+         data-file-upload-prefix="{{ upload_prefix }}">
+  <legend class="fieldset-legend">Attachments</legend>
+  <input type="file" multiple class="file-input file-input-bordered w-full" data-file-upload-input />
+  <div data-file-upload-list class="mt-2 space-y-1">
+    {% for attachment in file_attachments | default(value=[]) %}
+    <div data-file-upload-item class="flex items-center gap-2 text-sm" data-existing-id="{{ attachment.id }}">
+      <a href="{{ attachment.download_url }}" class="truncate max-w-xs hover:underline" data-no-fetch>{{ attachment.original_filename }}</a>
+      <button type="button" data-file-upload-remove class="btn btn-xs btn-ghost text-error">✕</button>
+    </div>
+    {% endfor %}
+  </div>
+</fieldset>
