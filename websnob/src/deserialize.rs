@@ -138,7 +138,7 @@ where
 ///
 /// ```rust,ignore
 /// #[serde(default, deserialize_with = "websnob::deserialize::bool_from_checkbox")]
-/// pub reward_is_per_passenger: bool,
+/// pub in_stock: bool,
 /// ```
 pub fn bool_from_checkbox<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     match Value::deserialize(d)? {

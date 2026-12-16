@@ -26,9 +26,14 @@ The two differ in ways that matter:
 | | Form-encoded | JSON |
 |---|---|---|
 | An unchecked checkbox | Not sent at all | `false` |
+| Ticked checkboxes that share a name | The name once for each, `tag_ids=3&tag_ids=7` | An array, `["3", "7"]` |
 | A number field | `"3"`, converted by the server | `3` |
+| An empty number field or select | `""` | `null` |
+| An empty text or date field | `""` | `""` |
 
-A field that's missing from the form body fails to deserialize unless the struct says what to use instead, which is why checkboxes in a form struct need `#[serde(default)]`.
+A field that's missing from the form body fails to deserialize unless the struct says what to use instead, which is why checkboxes in a form struct need `#[serde(default)]`. An empty date fails in both, unless the field uses `empty_string_as_none`; see [Forms]({{ '/guides/forms.html' | relative_url }}).
+
+A checkbox counts as one of a group, and is sent in an array, when its `value` is something other than `true`, `on` or `1`, like a tag's id, even if it's the only one on the page.
 
 ## Reproducing an Encoding Failure
 

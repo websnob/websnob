@@ -48,7 +48,7 @@ To report JavaScript errors too, load Sentry's browser script from your layout, 
 
 ## Logs
 
-Every failed request, with a status of 400 or more, is logged as a warning, with its method, path, status and response body. Successful requests are logged at debug level, which is off unless you turn it on with `RUST_LOG=debug`. Follow a server's logs with:
+Every failed request, with a status of 400 or more, is logged as a warning, with its method, path, status and response body. Successful requests are logged at debug level, which is off unless you turn it on with `RUST_LOG=debug`. Show a server's latest log lines with:
 
 ```
 $ websnob logs --env prod
@@ -59,14 +59,22 @@ $ websnob logs --env prod
 To check that something is, or isn't, reported, collect the events a request produces:
 
 ```rust
+use websnob::monitoring_backend::sentry::sdk as sentry;
 use websnob::monitoring_backend::sentry::testing::sentry_events;
 
 #[tokio::test]
-async fn test_a_rejected_upload_is_reported() {
+async fn test_invalid_input_is_reported() {
     let mut app = TestApp::new().await;
-    let events = sentry_events(app.post("/api/books", "{}".into())).await;
+    app.set_header("authorization", format!("Bearer user-token-{}", app.index));
+
+    let body = json!({ "title": "dune" }).to_string();
+    let events = sentry_events(app.post("/api/books", body.into())).await;
+
     assert_eq!(events.len(), 1);
+    assert_eq!(events[0].level, sentry::Level::Warning);
 }
 ```
 
-Nothing is sent anywhere: the events are kept for the test to look at.
+Nothing is sent anywhere: the events are kept for the test to look at. `sdk` is the Sentry crate websnob uses, so the app needs no dependency of its own on it.
+
+Only what Websnob reports shows up: a request without a token is answered with a 401 and isn't reported, so the same test without the `authorization` header finds no events.

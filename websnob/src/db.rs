@@ -14,12 +14,13 @@ use diesel::prelude::*;
 
 use crate::error::WebsnobError;
 use crate::monitoring_backend::{self, SpanStatus};
+pub use crate::secrets::database::Database;
 
 const POOL_SIZE: usize = 8;
 
 /// How long a request waits for a free connection before it fails. With only `POOL_SIZE`
 /// connections a queue forms under load; without a limit the request would wait until the 30s
-/// request timeout and end as a 408 nobody hears about, instead of a reported error.
+/// request timeout and end as a 503 nobody hears about, instead of a reported error.
 const POOL_WAIT_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// How long Postgres lets one statement on a pooled connection run before cancelling it. A handler
@@ -81,13 +82,17 @@ impl Manager for PgManager {
 
 pub type DbPool = Pool<PgManager>;
 
-pub fn create_pool(database_url: &str) -> DbPool {
-    build_pool(database_url, POOL_SIZE, POOL_WAIT_TIMEOUT)
+pub fn create_pool(connection_string: &str) -> DbPool {
+    build_pool(connection_string, POOL_SIZE, POOL_WAIT_TIMEOUT)
 }
 
-pub(crate) fn build_pool(database_url: &str, max_size: usize, wait_timeout: Duration) -> DbPool {
+pub(crate) fn build_pool(
+    connection_string: &str,
+    max_size: usize,
+    wait_timeout: Duration,
+) -> DbPool {
     Pool::builder(PgManager {
-        url: database_url.to_string(),
+        url: connection_string.to_string(),
         statement_timeout: STATEMENT_TIMEOUT,
     })
     .max_size(max_size)
@@ -99,13 +104,19 @@ pub(crate) fn build_pool(database_url: &str, max_size: usize, wait_timeout: Dura
 
 // ── Database setup ────────────────────────────────────────────────────────────
 
-pub fn find_or_create_database(database_url: &str) {
-    let without_query = database_url.split('?').next().unwrap_or(database_url);
-    let slash = without_query.rfind('/').expect("database url has no '/'");
-    let (base_url, db_name) = (&database_url[..slash], &database_url[slash + 1..]);
-    let db_name = db_name.split('?').next().unwrap_or(db_name);
+/// The app's database, from its `DATABASE_*` settings.
+pub fn database() -> Database {
+    Database::from_settings(crate::secrets::try_get).unwrap_or_else(|e| {
+        panic!(
+            "{e} in secrets.encrypted (environment `{}`)",
+            crate::secrets::env()
+        )
+    })
+}
 
-    let mut conn = PgConnection::establish(&format!("{base_url}/postgres"))
+pub fn find_or_create_database(database: &Database) {
+    let db_name = database.name.as_str();
+    let mut conn = PgConnection::establish(&database.named("postgres").connection_string())
         .expect("Failed to connect to postgres maintenance database");
 
     #[derive(QueryableByName)]
@@ -137,20 +148,21 @@ pub fn seed_main(seed: fn(&mut PgConnection)) {
         );
         std::process::exit(1);
     }
-    let database_url = crate::secrets::get("DATABASE_URL");
-    let mut conn = PgConnection::establish(&database_url).expect("Failed to connect to database");
+    let mut conn = PgConnection::establish(&database().connection_string())
+        .expect("Failed to connect to database");
     seed(&mut conn);
 }
 
 /// Loads `schema_path` into the database if dbmate has never touched it (no `schema_migrations` table), as when the dev server has just created it.
-pub fn load_schema_if_empty(db_url: &str, schema_path: &str) {
+pub fn load_schema_if_empty(connection_string: &str, schema_path: &str) {
     #[derive(QueryableByName)]
     struct Loaded {
         #[diesel(sql_type = diesel::sql_types::Bool)]
         loaded: bool,
     }
 
-    let mut conn = PgConnection::establish(db_url).expect("Failed to connect to database");
+    let mut conn =
+        PgConnection::establish(connection_string).expect("Failed to connect to database");
     let loaded =
         diesel::sql_query("SELECT to_regclass('public.schema_migrations') IS NOT NULL AS loaded")
             .get_result::<Loaded>(&mut conn)
@@ -163,11 +175,16 @@ pub fn load_schema_if_empty(db_url: &str, schema_path: &str) {
         println!("The database is empty and there is no {schema_path} to load: run dbmate up");
         return;
     }
-    reset_database_schema(db_url, schema_path);
+    reset_database_schema(connection_string, schema_path);
     println!("Loaded {schema_path} into the empty database");
 }
 
-pub fn reset_database_schema(db_url: &str, schema_path: &str) {
+/// Drops and recreates the `public` schema as `initdb` makes it, so that dbmate's dump of the database doesn't change.
+pub const RECREATE_PUBLIC_SCHEMA: &str = "DROP SCHEMA public CASCADE; CREATE SCHEMA public; \
+    ALTER SCHEMA public OWNER TO pg_database_owner; GRANT USAGE ON SCHEMA public TO PUBLIC; \
+    COMMENT ON SCHEMA public IS 'standard public schema';";
+
+pub fn reset_database_schema(connection_string: &str, schema_path: &str) {
     use diesel::connection::SimpleConnection;
     let schema = std::fs::read_to_string(schema_path)
         .unwrap_or_else(|_| panic!("Failed to read {schema_path}"));
@@ -177,8 +194,9 @@ pub fn reset_database_schema(db_url: &str, schema_path: &str) {
         .filter(|line| !line.starts_with("SET transaction_timeout"))
         .collect::<Vec<_>>()
         .join("\n");
-    let mut conn = PgConnection::establish(db_url).expect("Failed to connect to database");
-    conn.batch_execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
+    let mut conn =
+        PgConnection::establish(connection_string).expect("Failed to connect to database");
+    conn.batch_execute(RECREATE_PUBLIC_SCHEMA)
         .expect("Failed to reset database schema");
     conn.batch_execute(&cleaned)
         .expect("Failed to load schema.sql into database");
@@ -386,8 +404,9 @@ mod tests {
     #[test]
     fn test_a_pooled_connection_cancels_a_statement_that_runs_too_long() {
         crate::secrets::set_env(crate::secrets::Env::Test);
-        let url = crate::secrets::get("DATABASE_URL");
-        crate::db::find_or_create_database(&url);
+        let database = crate::db::database();
+        crate::db::find_or_create_database(&database);
+        let url = database.connection_string();
         let manager = PgManager {
             url,
             statement_timeout: Duration::from_millis(100),
@@ -410,8 +429,9 @@ mod tests {
     #[test]
     fn test_running_out_of_connections_times_out_with_an_internal_error() {
         crate::secrets::set_env(crate::secrets::Env::Test);
-        let url = crate::secrets::get("DATABASE_URL");
-        crate::db::find_or_create_database(&url);
+        let database = crate::db::database();
+        crate::db::find_or_create_database(&database);
+        let url = database.connection_string();
         let source = ConnSource::Pool(build_pool(&url, 1, Duration::from_millis(100)));
 
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -440,8 +460,9 @@ mod tests {
     #[test]
     fn test_a_connection_left_inside_a_transaction_is_not_reused() {
         crate::secrets::set_env(crate::secrets::Env::Test);
-        let url = crate::secrets::get("DATABASE_URL");
-        crate::db::find_or_create_database(&url);
+        let database = crate::db::database();
+        crate::db::find_or_create_database(&database);
+        let url = database.connection_string();
         let source = ConnSource::Pool(build_pool(&url, 1, Duration::from_secs(1)));
 
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -472,22 +493,16 @@ mod tests {
     #[test]
     fn test_load_schema_if_empty_loads_a_new_database_once() {
         crate::secrets::set_env(crate::secrets::Env::Test);
-        let test_url = crate::secrets::get("DATABASE_URL");
-        let (path, query) = test_url
-            .split_once('?')
-            .map_or((test_url.as_str(), String::new()), |(p, q)| {
-                (p, format!("?{q}"))
-            });
-        let base_url = &path[..path.rfind('/').unwrap()];
         let name = format!("websnob_load_schema_{}", std::process::id());
-        let url = format!("{base_url}/{name}{query}");
+        let database = crate::db::database().named(&name);
+        let url = database.connection_string();
         let schema = std::env::temp_dir().join(format!("{name}.sql"));
         std::fs::write(
             &schema,
             "CREATE TABLE schema_migrations (version TEXT);\nCREATE TABLE things (id INT);\n",
         )
         .unwrap();
-        crate::db::find_or_create_database(&url);
+        crate::db::find_or_create_database(&database);
 
         crate::db::load_schema_if_empty(&url, schema.to_str().unwrap());
         let mut conn = PgConnection::establish(&url).unwrap();
@@ -500,7 +515,8 @@ mod tests {
             .unwrap();
 
         drop(conn);
-        let mut admin = PgConnection::establish(&format!("{base_url}/postgres{query}")).unwrap();
+        let mut admin =
+            PgConnection::establish(&database.named("postgres").connection_string()).unwrap();
         diesel::sql_query(format!("DROP DATABASE \"{name}\""))
             .execute(&mut admin)
             .unwrap();

@@ -60,6 +60,12 @@ An app can have a staging server next to production. Turn it on in `blog/websnob
 staging = true
 ```
 
+A new app's files describe production only, so staging needs its own copies of them:
+
+* in `terraform.tf`, a copy of each `prod` resource named `staging`, with its own server and database, ending in `terraform_data.staging` and the outputs `staging_server_ip`, which `websnob` reads, and `staging_db_host`, the `DATABASE_HOST` for the secrets;
+* `compose.staging.yml` and `Caddyfile.staging`, copies of the `prod` ones with `staging` in the service name, `WEBSNOB_ENV=staging`, and the staging domain;
+* a `[staging]` section in the secrets, with its `DOMAIN` and `DATABASE_*` settings.
+
 Then `deploy` goes to staging, and once you've checked it there:
 
 ```
@@ -98,7 +104,7 @@ To go back to an earlier version, check out its commit and deploy it, then `prom
 
 | Command | Does |
 |---|---|
-| `websnob logs` | Follows the app's logs |
+| `websnob logs` | Shows the app's latest log lines, 50 unless `-n` says otherwise |
 | `websnob restart` | Restarts the app |
 | `websnob psql` | Opens `psql` on the app's database |
 | `websnob dump` | Downloads a copy of a database |

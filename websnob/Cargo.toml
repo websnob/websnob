@@ -1,6 +1,6 @@
 [package]
 name = "websnob"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "A Rust CRUD framework optimized for fast tests: sync handlers, real-database integration tests, minimal JavaScript."
 license = "MIT OR Apache-2.0"
@@ -27,6 +27,8 @@ bcrypt = "0.17"
 rand = "0.9"
 hex = "0.4"
 axum-extra = { version = "0.10", features = ["cookie"] }
+# The private jar encrypts the session cookie (AES-256-GCM).
+cookie = { version = "0.18", features = ["private", "key-expansion"] }
 time = "0.3"
 regex = "1"
 walkdir = "2"
@@ -35,15 +37,14 @@ include_dir = { version = "0.7", features = ["glob"] }
 tower = { version = "0.4", features = ["util"] }
 tower-http = { version = "0.6.8", features = ["catch-panic", "cors", "fs", "request-id", "set-header", "trace"] }
 http-body-util = "0.1"
-websnob_cli = { version = "0.2.0", path = "../websnob_cli", default-features = false }
+websnob_cli = { version = "0.3.0", path = "../websnob_cli", default-features = false }
 toml = "1.1.2"
-pagesnob = { version = "0.2.0", path = "../pagesnob" }
-websnob_macros = { version = "0.2.0", path = "../websnob_macros" }
+pagesnob = { version = "0.3.0", path = "../pagesnob" }
 hmac = "0.12"
 sha2 = "0.10"
 base64 = "0.22"
-sentry = { version = "0.49", features = ["tower-http", "tower-axum-matched-path", "tracing"], optional = true }
-sentry-tracing = { version = "0.49", optional = true }
+sentry = { version = "0.49.6", features = ["tower-http", "tower-axum-matched-path", "tracing"], optional = true }
+sentry-tracing = { version = "0.49.6", optional = true }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "fmt", "env-filter", "ansi"] }
 ctor = "0.4"
 openssl = { version = "0.10", features = ["vendored"], optional = true }
@@ -55,3 +56,7 @@ default = ["sentry", "static-libpq"]
 sentry = ["dep:sentry", "dep:sentry-tracing"]
 # libpq and OpenSSL compiled in, so release binaries for the musl server target are static.
 static-libpq = ["dep:openssl", "dep:pq-sys"]
+
+[dev-dependencies]
+# Paused time, so a test can reach the 30s request timeout instantly.
+tokio = { version = "1", features = ["test-util"] }

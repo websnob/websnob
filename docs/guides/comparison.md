@@ -36,7 +36,7 @@ NOTE: This comparison was written in December 2026, from each framework's own do
 | **Migrations** | SQL | Rust, forward-only | Rust | SQL, up and down |
 | **Frontend** | Server-rendered, minimal JS | Inertia and React by default | Server-rendered or an SPA | Server-rendered with Turbo |
 | **Needs Node.js** | No | Yes, by default | Only for an SPA | Not documented |
-| **Default auth** | Database sessions | Cookie sessions | JWT | Encrypted cookie sessions |
+| **Default auth** | Encrypted cookie sessions, revocable | Cookie sessions | JWT | Encrypted cookie sessions |
 | **Test isolation** | Rolled-back transaction per test | Rolled-back transaction per test | A fresh database, or serial tests | Not documented |
 | **Background work** | Scheduled functions | Queues and a scheduler | Workers and a scheduler | Job queue and cron |
 | **Deploying** | `websnob deploy` to your servers | Laravel Cloud recommended | Docker, nginx or Lambda generators | `rwf-cli package` |
@@ -47,7 +47,7 @@ NOTE: This comparison was written in December 2026, from each framework's own do
 
 **Tests as the main feature.** Laravel for Rust isolates tests much like Websnob does, with a transaction per test against a real database. Websnob is built around making that fast, and its test browser fills in forms, clicks buttons and checks that every link leads to a real route.
 
-**Revocable sessions.** Loco defaults to JWTs, and Rwf keeps the whole session in an encrypted cookie. Neither can be revoked on the server before it expires. Websnob checks every session against the database.
+**Revocable sessions.** Loco defaults to JWTs, and Rwf keeps the whole session in an encrypted cookie. Neither can be revoked on the server before it expires. Websnob keeps its session in an encrypted cookie too, but checks it against the account's `session_epoch`, which signing out moves on, ending every copy of the cookie.
 
 **No JavaScript toolchain.** Laravel for Rust builds its default frontend with React and Vite. Websnob renders on the server, and its JavaScript and CSS libraries are static files, with nothing to build.
 

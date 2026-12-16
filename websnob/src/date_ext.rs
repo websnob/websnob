@@ -168,6 +168,16 @@ mod tests {
         );
     }
 
+    // The example in the Testing Time guide.
+    #[test]
+    fn test_santiago_started_7_september_2025_at_one() {
+        let santiago: Tz = "America/Santiago".parse().unwrap();
+        assert_eq!(
+            day(2025, 9, 7).start_of_day_in(santiago).to_rfc3339(),
+            "2025-09-07T01:00:00-03:00"
+        );
+    }
+
     #[test]
     fn test_a_date_whose_midnight_was_skipped_starts_when_the_clocks_jumped() {
         use chrono::Timelike;

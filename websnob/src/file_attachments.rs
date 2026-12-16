@@ -249,8 +249,9 @@ mod tests {
 
     fn _with_tables(test: impl FnOnce(&mut PgConnection)) {
         crate::secrets::set_env(crate::secrets::Env::Test);
-        let url = crate::secrets::get("DATABASE_URL");
-        crate::db::find_or_create_database(&url);
+        let database = crate::db::database();
+        crate::db::find_or_create_database(&database);
+        let url = database.connection_string();
         let mut conn = PgConnection::establish(&url).unwrap();
         conn.test_transaction::<_, diesel::result::Error, _>(|conn| {
             let up = MIGRATION.split("-- migrate:down").next().unwrap();

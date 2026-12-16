@@ -12,7 +12,9 @@ pub const STATIC_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/static");
 
 /// The app's static files, falling back to websnob's, from the folders [`roots`] picks for this build.
 pub fn serve(app: &AppInfo) -> ServeDir<ServeDir> {
-    let (app, framework) = roots(app.name, &app.static_dir(), cfg!(debug_assertions));
+    // A release build away from a deploy, like `cargo test --release`, has no uploaded folders: it reads the source ones.
+    let deployed = !cfg!(debug_assertions) && std::path::Path::new(DEPLOYED_FRAMEWORK_DIR).is_dir();
+    let (app, framework) = roots(app.name, &app.static_dir(), deployed);
     serve_from(&app, &framework)
 }
 
@@ -42,12 +44,18 @@ fn _cache_if_found(response: &Response<ServeFileSystemResponseBody>) -> Option<H
         .then(|| HeaderValue::from_static(IMMUTABLE))
 }
 
-/// Debug builds read the source folders; deploys upload them to `static/<app_name>` and `static/websnob`.
-fn roots(app_name: &str, app_static_dir: &str, debug: bool) -> (String, String) {
-    if debug {
-        (app_static_dir.to_string(), STATIC_DIR.to_string())
+/// Where a deploy uploads websnob's static files, next to the app's in `static/<app_name>`.
+const DEPLOYED_FRAMEWORK_DIR: &str = "static/websnob";
+
+/// A deployed release build reads the folders a deploy uploads; any other build reads the source folders.
+fn roots(app_name: &str, app_static_dir: &str, deployed: bool) -> (String, String) {
+    if deployed {
+        (
+            format!("static/{app_name}"),
+            DEPLOYED_FRAMEWORK_DIR.to_string(),
+        )
     } else {
-        (format!("static/{app_name}"), "static/websnob".to_string())
+        (app_static_dir.to_string(), STATIC_DIR.to_string())
     }
 }
 
@@ -93,17 +101,17 @@ mod tests {
     }
 
     #[test]
-    fn debug_builds_serve_the_source_folders() {
+    fn builds_away_from_a_deploy_serve_the_source_folders() {
         assert_eq!(
-            roots("demo", "/src/demo/static", true),
+            roots("demo", "/src/demo/static", false),
             ("/src/demo/static".into(), STATIC_DIR.into())
         );
     }
 
     #[test]
-    fn release_builds_serve_the_deployed_folders() {
+    fn deployed_builds_serve_the_deployed_folders() {
         assert_eq!(
-            roots("demo", "/src/demo/static", false),
+            roots("demo", "/src/demo/static", true),
             ("static/demo".into(), "static/websnob".into())
         );
     }

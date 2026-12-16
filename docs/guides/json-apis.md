@@ -25,12 +25,13 @@ Put the API in its own router, nested under `/api`, with the `authenticate_beare
 let api = Router::new()
     .resources("/books", |r| r.create(api::books::create))
     .layer(middleware::from_fn(report_validation_errors))
+    .layer(middleware::from_fn(ensure_permissions_checked))
     .layer(middleware::from_fn_with_state(state.clone(), authenticate_bearer::<ApiClient>));
 
 Router::new().nest("/api", api)
 ```
 
-Clients send their token in an `Authorization: Bearer …` header; see [Authentication]({{ '/guides/authentication.html' | relative_url }}). `report_validation_errors` reports every 422 as a warning to your monitoring, so a client sending you broken data shows up on your side, not only in its own logs.
+Clients send their token in an `Authorization: Bearer …` header; see [Authentication]({{ '/guides/authentication.html' | relative_url }}). `report_validation_errors` reports every 422 as a warning to your monitoring, so a client sending you broken data shows up on your side, not only in its own logs. `ensure_permissions_checked` works as it does for pages: an API handler that checks no permission answers with a 403. See [Permissions]({{ '/guides/permissions.html' | relative_url }}).
 
 API handlers live in `handlers/api/`, one file per resource, like any other handler. When versioning matters, put the version in the path, `/api/v1`, and give each version its own folder.
 
@@ -39,20 +40,22 @@ API handlers live in `handlers/api/`, one file per resource, like any other hand
 `JsonOrForm` reads a JSON body as readily as a form, and validates it the same way. Answer with `Json`:
 
 ```rust
-use axum::{Extension, Json};
+use axum::Json;
 use serde_json::json;
 
 pub fn create(
-    Extension(client): Extension<ApiClient>,
+    auth: Auth<ApiClient>,
     mut conn: DbConn,
     JsonOrForm(input): JsonOrForm<BookInput>,
 ) -> Result<impl IntoResponse, AppError> {
-    let book = books::create(&mut conn, &client, input)?;
+    let new_book = input.into_new(auth.id);
+    auth.permit(&new_book)?;
+    let book = services::create_book(&mut conn, new_book)?;
     Ok(Json(json!({ "status": "success", "data": { "id": book.id } })))
 }
 ```
 
-`authenticate_bearer` puts the client's account in the request's extensions, so the handler gets it with `Extension`.
+`authenticate_bearer` finds the client's account, so the handler gets it with `Auth<ApiClient>`, as a page gets the signed-in user with `Auth<User>`. A user can be an API client too, with a `BearerAuthable` impl that finds the user by an API token of theirs.
 
 When the same thing can be created from a page and from the API, put the work in a service, and call it from both handlers. The handlers then differ only in how they answer: a redirect for the page, JSON for the API.
 
@@ -73,7 +76,7 @@ Errors reach an API client as JSON, with the same shape everywhere:
 | 422 | Invalid input, from the form's rules or a database constraint |
 | 500 | Anything else. Only "Internal error" in release builds; the details go to your logs |
 
-JSON responses don't get the [error page]({{ '/guides/error-pages.html' | relative_url }}). A 401, a 404, a 408 timeout or a panic has no body of its own; a client that sends `Accept: application/json` gets it in the same shape, `{ "errors": [{ "message": "Not Found" }] }`, and one that doesn't gets the HTML page. Clients should go by the status either way.
+JSON responses don't get the [error page]({{ '/guides/error-pages.html' | relative_url }}). A 401, a 404, a 503 timeout or a panic has no body of its own; a client that sends `Accept: application/json` gets it in the same shape, `{ "errors": [{ "message": "Not Found" }] }`, and one that doesn't gets the HTML page. Clients should go by the status either way.
 
 Return a `Conflict` when a client resends something it already sent, such as a record with the same unique id. Clients retry after a timeout, and a 409 tells them the first attempt got through. A broken unique constraint is a 422 on its own, like any other constraint, so check for the earlier record first, and answer with the 409 yourself:
 

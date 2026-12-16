@@ -30,19 +30,35 @@ Top-level keys are the development values. A section per environment overrides t
 
 ```toml
 DOMAIN = "localhost"
-DATABASE_URL = "postgres://127.0.0.1/blog_dev"
+DATABASE_HOST = "127.0.0.1"
+DATABASE_NAME = "blog_dev"
+DATABASE_SSLMODE = "disable"
+DBMATE_MIGRATIONS_DIR = "blog/migrations"
+DBMATE_SCHEMA_FILE = "blog_models/src/schema.sql"
 
 [test]
-DATABASE_URL = "postgres:///blog_test?host=/tmp"
+DATABASE_NAME = "blog_test"
 
 [staging]
 DOMAIN = "staging.blog.example"
-DATABASE_URL = "postgres://…/blog_staging"
+DATABASE_HOST = "blog-db-staging.example.com"
+DATABASE_NAME = "blog_staging"
+DATABASE_USER = "blog"
+DATABASE_PASSWORD = "…"
+DATABASE_SSLMODE = "require"
 
 [prod]
 DOMAIN = "blog.example"
-DATABASE_URL = "postgres://…/blog_prod"
+DATABASE_HOST = "blog-db-prod.example.com"
+DATABASE_NAME = "blog_prod"
+DATABASE_USER = "blog"
+DATABASE_PASSWORD = "…"
+DATABASE_SSLMODE = "require"
 ```
+
+The database takes a setting per part: `DATABASE_HOST` and `DATABASE_NAME` are required, and `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD` and `DATABASE_SSLMODE` are optional. A section only lists what differs, so `[test]` above takes its host from the top. `websnob::db::database()` reads them, and its `connection_string()` is what `PgConnection::establish` takes. `secrets exec` also gives the command a `DATABASE_URL` built from them, because dbmate and the diesel CLI only take a URL.
+
+`websnob new` writes the development and test values, and a `[prod]` section to fill in before the first deploy. The two `DBMATE_` settings tell dbmate where the migrations and `schema.sql` are, for `secrets exec` below. Each environment has its own database, named after the app: `<app>_dev`, `<app>_test`, `<app>_staging` and `<app>_prod`.
 
 The environments are `dev`, `test`, `staging` and `prod`. A server learns which one it is from `WEBSNOB_ENV`, which the deploy sets. Without it, an app runs as `dev`.
 
@@ -71,7 +87,7 @@ let domain = websnob::secrets::get("DOMAIN");
 
 `get` panics when a setting is missing, so a missing setting fails when the app starts, rather than later as an empty value. Use `try_get` for a setting that's optional.
 
-Don't read settings with `std::env::var`. Outside tests, an environment variable with the same name wins over the file, which lets you try a different value once, like `DATABASE_URL=… cargo run`, but the file is where settings belong.
+Don't read settings with `std::env::var`. Outside tests, an environment variable with the same name wins over the file, which lets you try a different value once, like `DATABASE_NAME=… cargo run`, but the file is where settings belong.
 
 ## From the Shell
 

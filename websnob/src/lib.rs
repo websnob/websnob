@@ -17,6 +17,7 @@ pub mod permissions;
 pub mod resources;
 pub mod schedule;
 pub mod server;
+pub mod session;
 pub mod spawn_blocking;
 pub mod static_files;
 pub mod storage_backend;
@@ -28,7 +29,6 @@ pub mod translations;
 pub use app_info::AppInfo;
 pub use server::{WebsnobState, run};
 pub use websnob_cli as secrets;
-pub use websnob_macros::permit;
 pub use {axum_extra, ctor, tera};
 
 pub fn one() -> i64 {

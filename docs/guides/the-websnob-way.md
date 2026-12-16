@@ -43,8 +43,9 @@ When something doesn't fit, look for the resource hiding in it: logging in is cr
 Handlers are plain, blocking functions. Websnob runs them on a thread pool, so you never write `async` or `.await`.
 
 ```rust
-pub fn show(Path(id): Path<i64>, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
-    let book = books.find(id).first::<Book>(&mut *conn)?;
+pub fn show(Path(id): Path<i64>, auth: Auth<User>, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
+    let book = books::table.find(id).first::<Book>(&mut *conn)?;
+    auth.permit(&book)?;
     Ok(Json(book))
 }
 ```
@@ -82,19 +83,20 @@ Diesel checks queries against the schema at compile time, and forms deserialize 
 
 ## Revocable Over Fast
 
-Sessions are stored in the database and checked on every request. That costs a query, but any session can be revoked at once, which a self-contained token like a JWT can't offer.
+The session is an encrypted cookie, but the signed-in account is loaded and its `session_epoch` checked on every request. That costs a query, but signing out revokes every copy of the cookie at once, which a self-contained token like a JWT can't offer.
 
 ## Make the Safe Path the Only Path
 
-Behind the `ensure_permissions_checked` layer, every handler must check permissions, or its response is replaced with a 403. Permission checks live in functions marked `#[websnob::permit]`, and the usual check is a query that only returns what the user may see:
+Behind the `ensure_permissions_checked` layer, every handler must check permissions, or its response is replaced with a 403. The rules live in one `permit_model!` block, one arm per model, and a handler checks the record it loaded against them:
 
 ```rust
-#[websnob::permit]
-impl Permitted {
-    pub fn books(user: &User) -> books::BoxedQuery<'static, Pg> {
-        books::table.filter(books::owner_id.eq(user.id)).into_boxed()
+websnob::permit_model! {
+    (auth: &User) {
+        Book(book) => (book.owner_id == auth.id).then_some(All),
     }
 }
+
+auth.permit(&book)?;
 ```
 
 Forgetting a check isn't a security hole waiting to be found. It's a failing test.

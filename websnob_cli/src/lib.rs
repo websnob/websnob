@@ -19,7 +19,7 @@
 //! `std::env::set_var` is `unsafe` on edition 2024 and unsound once threads exist, and the
 //! test harness is heavily threaded. Shell callers get their variables from the
 //! `websnob_cli` binary instead. [`get`] does still consult the real environment first,
-//! so a Codespaces secret or a one-off `DATABASE_URL=... cargo run` keeps winning over the file.
+//! so a Codespaces secret or a one-off `DATABASE_NAME=... cargo run` keeps winning over the file.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -29,6 +29,7 @@ use std::sync::{LazyLock, OnceLock};
 
 pub mod config;
 pub mod crypto;
+pub mod database;
 pub mod new_app;
 pub mod project;
 pub mod server;
@@ -136,7 +137,7 @@ pub fn get(key: &str) -> String {
 }
 
 /// A real environment variable wins over the file, so a Codespaces secret or a one-off
-/// `DATABASE_URL=... cargo run` still takes effect — except under [`Env::Test`], where the
+/// `DATABASE_NAME=... cargo run` still takes effect — except under [`Env::Test`], where the
 /// file is authoritative. Otherwise a stray `WEBSNOB_ENV=prod` export followed by
 /// `cargo test` would silently run the suite, which truncates tables, against production.
 pub fn try_get(key: &str) -> Option<String> {
@@ -291,14 +292,14 @@ mod tests {
 
     const SECRETS: &str = r#"
         DOMAIN = "localhost"
-        DATABASE_URL = "postgres://127.0.0.1/websnob_dev"
+        DATABASE_NAME = "websnob_dev"
         RESEND_API_KEY = "re_dev"
 
         [test]
-        DATABASE_URL = "postgres:///websnob_test?host=/tmp"
+        DATABASE_NAME = "websnob_test"
 
         [prod]
-        DATABASE_URL = "postgres://prod/demo_prod"
+        DATABASE_NAME = "demo_prod"
         DOMAIN = "demo.example.com"
     "#;
 
@@ -306,23 +307,20 @@ mod tests {
     fn dev_is_the_base_file_with_no_overrides() {
         let resolved = resolve(SECRETS, Env::Dev).unwrap();
         assert_eq!(resolved["DOMAIN"], "localhost");
-        assert_eq!(resolved["DATABASE_URL"], "postgres://127.0.0.1/websnob_dev");
+        assert_eq!(resolved["DATABASE_NAME"], "websnob_dev");
     }
 
     #[test]
     fn a_section_overrides_the_base() {
         let resolved = resolve(SECRETS, Env::Prod).unwrap();
         assert_eq!(resolved["DOMAIN"], "demo.example.com");
-        assert_eq!(resolved["DATABASE_URL"], "postgres://prod/demo_prod");
+        assert_eq!(resolved["DATABASE_NAME"], "demo_prod");
     }
 
     #[test]
     fn base_keys_survive_when_a_section_omits_them() {
         let resolved = resolve(SECRETS, Env::Test).unwrap();
-        assert_eq!(
-            resolved["DATABASE_URL"],
-            "postgres:///websnob_test?host=/tmp"
-        );
+        assert_eq!(resolved["DATABASE_NAME"], "websnob_test");
         assert_eq!(
             resolved["RESEND_API_KEY"], "re_dev",
             "unrelated base keys must still be present"

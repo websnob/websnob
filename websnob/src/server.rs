@@ -22,7 +22,7 @@ pub trait WebsnobState: Clone + Send + Sync + 'static {
     fn router(self, domain: &'static str) -> Router;
 
     /// Work the server does once before serving, such as starting scheduled jobs.
-    fn before_serve(&self, _database_url: &str) {}
+    fn before_serve(&self, _connection_string: &str) {}
 }
 
 /// Serves the app on port 3000 for the `DOMAIN` in its secrets, creating its database if needed (and, in debug builds, loading schema.sql into it).
@@ -39,18 +39,19 @@ pub fn run<S: WebsnobState>() {
 
 async fn _serve<S: WebsnobState>() {
     let domain: &'static str = crate::secrets::get("DOMAIN").leak();
-    let database_url = crate::secrets::get("DATABASE_URL");
-    crate::db::find_or_create_database(&database_url);
+    let database = crate::db::database();
+    crate::db::find_or_create_database(&database);
+    let connection_string = database.connection_string();
     if cfg!(debug_assertions) {
         let models = std::path::Path::new(S::APP.manifest_dir)
             .with_file_name(format!("{}_models", S::APP.name));
         let schema = models.join("src/schema.sql");
-        crate::db::load_schema_if_empty(&database_url, &schema.to_string_lossy());
+        crate::db::load_schema_if_empty(&connection_string, &schema.to_string_lossy());
     }
 
-    let conn = ConnSource::Pool(crate::db::create_pool(&database_url));
+    let conn = ConnSource::Pool(crate::db::create_pool(&connection_string));
     let state = S::new(conn, Templates::load(S::APP));
-    state.before_serve(&database_url);
+    state.before_serve(&connection_string);
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000")
         .await

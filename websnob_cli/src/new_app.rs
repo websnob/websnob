@@ -18,13 +18,7 @@ mod embedded {
 pub const TEMPLATE: &str = "demo";
 
 /// The framework's crates, which a new app depends on by path inside the framework's workspace and from crates.io elsewhere.
-pub const FRAMEWORK_CRATES: &[&str] = &[
-    "websnob",
-    "websnob_macros",
-    "websnob_build",
-    "websnob_cli",
-    "pagesnob",
-];
+pub const FRAMEWORK_CRATES: &[&str] = &["websnob", "websnob_build", "websnob_cli", "pagesnob"];
 
 /// What the workspace a new app outside one gets keeps out of git.
 const STANDALONE_GITIGNORE: &str = "/target
@@ -265,25 +259,41 @@ pub fn standalone_manifest(name: &str) -> String {
     )
 }
 
-/// The first settings of an app: a local dev and test database, and prod values to fill in.
+/// The first settings of an app: a local dev and test database, prod values to fill in, and fresh session keys.
 pub fn initial_secrets(name: &str) -> String {
     let slug = name.replace('_', "-");
+    let (dev_session_key, prod_session_key) = (session_key(), session_key());
     format!(
         r#"# Dev values; the [test] and [prod] sections override them. Edit with `websnob --project {name} secrets edit`.
-DATABASE_URL = "postgres://127.0.0.1/{name}_dev?sslmode=disable"
+# Encrypts the session cookie: 64 hex digits, `openssl rand -hex 32`.
+SESSION_KEY = "{dev_session_key}"
+DATABASE_HOST = "127.0.0.1"
+DATABASE_NAME = "{name}_dev"
+DATABASE_SSLMODE = "disable"
 DOMAIN = "localhost"
 DBMATE_MIGRATIONS_DIR = "{name}/migrations"
 DBMATE_SCHEMA_FILE = "{name}_models/src/schema.sql"
 
 [test]
-DATABASE_URL = "postgres://127.0.0.1/{name}_test?sslmode=disable"
+DATABASE_NAME = "{name}_test"
 
 [prod]
-# The password is the postgres_password in infrastructure/terraform.tfvars.
-DATABASE_URL = "postgres://{name}:CHANGE_ME@{slug}-db-mexicocentral.postgres.database.azure.com/{name}_prod?sslmode=require"
+SESSION_KEY = "{prod_session_key}"
+DATABASE_HOST = "{slug}-db-mexicocentral.postgres.database.azure.com"
+DATABASE_NAME = "{name}_prod"
+DATABASE_USER = "{name}"
+# The postgres_password in infrastructure/terraform.tfvars.
+DATABASE_PASSWORD = "CHANGE_ME"
+DATABASE_SSLMODE = "require"
 DOMAIN = "example.com"
 "#
     )
+}
+
+fn session_key() -> String {
+    let mut key = [0u8; 32];
+    OsRng.fill_bytes(&mut key);
+    hex::encode(key)
 }
 
 /// Writes a new random key to `path`, readable only by its owner; refuses to overwrite one.
@@ -539,23 +549,37 @@ mod tests {
     #[test]
     fn initial_secrets_resolve_per_environment() {
         let secrets = initial_secrets("my_blog");
+        let database = |env| {
+            let settings = crate::resolve(&secrets, env).unwrap();
+            crate::database::Database::from_settings(|key| settings.get(key).cloned()).unwrap()
+        };
         let dev = crate::resolve(&secrets, crate::Env::Dev).unwrap();
+        assert_eq!(dev["DBMATE_SCHEMA_FILE"], "my_blog_models/src/schema.sql");
+        let prod_settings = crate::resolve(&secrets, crate::Env::Prod).unwrap();
+        assert_eq!(dev["SESSION_KEY"].len(), 64);
+        assert_ne!(
+            dev["SESSION_KEY"], prod_settings["SESSION_KEY"],
+            "prod has its own session key"
+        );
+        assert_ne!(
+            dev["SESSION_KEY"],
+            crate::resolve(&initial_secrets("my_blog"), crate::Env::Dev).unwrap()["SESSION_KEY"],
+            "every app gets its own"
+        );
         assert_eq!(
-            dev["DATABASE_URL"],
+            database(crate::Env::Dev).url(),
             "postgres://127.0.0.1/my_blog_dev?sslmode=disable"
         );
-        assert_eq!(dev["DBMATE_SCHEMA_FILE"], "my_blog_models/src/schema.sql");
-        let test = crate::resolve(&secrets, crate::Env::Test).unwrap();
         assert_eq!(
-            test["DATABASE_URL"],
+            database(crate::Env::Test).url(),
             "postgres://127.0.0.1/my_blog_test?sslmode=disable"
         );
-        let prod = crate::resolve(&secrets, crate::Env::Prod).unwrap();
-        assert!(
-            prod["DATABASE_URL"].contains("@my-blog-db-mexicocentral."),
-            "{}",
-            prod["DATABASE_URL"]
+        let prod = database(crate::Env::Prod);
+        assert_eq!(
+            prod.host,
+            "my-blog-db-mexicocentral.postgres.database.azure.com"
         );
+        assert_eq!(prod.user.as_deref(), Some("my_blog"));
     }
 
     #[test]
@@ -583,10 +607,9 @@ mod tests {
         write_initial_secrets(&dir, "blog").unwrap();
         let key = crate::read_master_key(&dir.join("MASTER_KEY")).unwrap();
         let secrets = std::fs::read_to_string(dir.join("secrets.encrypted")).unwrap();
-        assert_eq!(
-            crypto::decrypt(&secrets, &key).unwrap(),
-            initial_secrets("blog")
-        );
+        let settings =
+            crate::resolve(&crypto::decrypt(&secrets, &key).unwrap(), crate::Env::Dev).unwrap();
+        assert_eq!(settings["DATABASE_NAME"], "blog_dev");
 
         let error = write_initial_secrets(&dir, "blog").unwrap_err().to_string();
         assert!(
@@ -630,10 +653,9 @@ mod tests {
         );
         let key = crate::read_master_key(&root.join("blog/MASTER_KEY")).unwrap();
         let secrets = std::fs::read_to_string(root.join("blog/secrets.encrypted")).unwrap();
-        assert_eq!(
-            crypto::decrypt(&secrets, &key).unwrap(),
-            initial_secrets("blog")
-        );
+        let settings =
+            crate::resolve(&crypto::decrypt(&secrets, &key).unwrap(), crate::Env::Dev).unwrap();
+        assert_eq!(settings["DATABASE_NAME"], "blog_dev");
         assert_eq!(
             std::fs::read_to_string(root.join("Cargo.toml")).unwrap(),
             "[workspace]\nmembers = [\"demo\", \"demo_models\", \"blog\", \"blog_models\"]\n"
@@ -657,10 +679,9 @@ mod tests {
         assert!(root.join("blog_models/src/schema.rs").is_file());
         let key = crate::read_master_key(&root.join("blog/MASTER_KEY")).unwrap();
         let secrets = std::fs::read_to_string(root.join("blog/secrets.encrypted")).unwrap();
-        assert_eq!(
-            crypto::decrypt(&secrets, &key).unwrap(),
-            initial_secrets("blog")
-        );
+        let settings =
+            crate::resolve(&crypto::decrypt(&secrets, &key).unwrap(), crate::Env::Dev).unwrap();
+        assert_eq!(settings["DATABASE_NAME"], "blog_dev");
         std::fs::remove_dir_all(root).unwrap();
     }
 

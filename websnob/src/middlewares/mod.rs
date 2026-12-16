@@ -43,7 +43,7 @@ use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetReques
 
 use crate::monitoring_backend;
 
-/// How long a request may take before it ends with a 408 (see [`request_timeout`]).
+/// How long a request may take before it ends with a 503 (see [`request_timeout`]).
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn default_middleware(
@@ -62,14 +62,16 @@ pub fn default_middleware(
             .layer(middleware::from_fn(security_headers))
             .layer(cors_layer(domain))
             .layer(middleware::from_fn(same_origin_writes))
-            .layer(middleware::from_fn_with_state(
-                REQUEST_TIMEOUT,
-                request_timeout,
-            ))
             .layer(middleware::from_fn(flash_messages))
+            .layer(middleware::from_fn(crate::session::session))
             .layer(middleware::from_fn_with_state(
                 ErrorPage::new(error_page_template),
                 ErrorPage::middleware,
+            ))
+            // Inside `ErrorPage`, so a timed-out visitor sees the error page rather than a blank one.
+            .layer(middleware::from_fn_with_state(
+                REQUEST_TIMEOUT,
+                request_timeout,
             ))
             // Innermost, so a panic becomes a 500 that every layer above sees: `ErrorPage`
             // renders it and monitoring records the request as failed.
@@ -133,5 +135,39 @@ mod tests {
 
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(body, "<h1>500 Internal Server Error</h1>");
+    }
+
+    #[test]
+    fn test_a_timed_out_request_gets_a_503_error_page() {
+        let router = super::default_middleware(
+            Router::new().route(
+                "/slow",
+                axum::routing::get(|| async {
+                    tokio::time::sleep(super::REQUEST_TIMEOUT * 2).await;
+                    "too late"
+                }),
+            ),
+            "localhost",
+            "<h1>{{ status_code }} {{ message }}</h1>",
+        );
+        let request = Request::builder().uri("/slow").body(Body::empty()).unwrap();
+
+        // Paused time jumps straight to the timeout instead of waiting 30 seconds.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        let (status, body) = runtime.block_on(async {
+            let response = router.oneshot(request).await.unwrap();
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (status, String::from_utf8(body.to_vec()).unwrap())
+        });
+
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body, "<h1>503 Service Unavailable</h1>");
     }
 }

@@ -58,7 +58,7 @@ For an app crate `<app>`:
 
 Settings the CLI itself reads:
 
-- `DATABASE_URL`: for migrations, `psql`, `dump` and `restore`.
+- `DATABASE_HOST`, `DATABASE_NAME`, and optionally `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD` and `DATABASE_SSLMODE`: for migrations, `psql`, `dump` and `restore`. `secrets exec` also passes on a `DATABASE_URL` built from them, for dbmate and the diesel CLI.
 - `DOMAIN`: the host the smoke test targets.
 
 Give each app its own `MASTER_KEY`: deploys upload the key to the app's servers. To make a key and secrets for a new app:
@@ -73,7 +73,7 @@ cargo run -q -p websnob_cli -- --project <app> secrets edit
 Terraform is required, and its state is local to `<app>/infrastructure`. The CLI relies on these names:
 
 - **Apply target:** `terraform_data.<env>`. `deploy` runs `terraform apply -target=terraform_data.<env>`, so that resource must depend on everything the env needs.
-- **Outputs:** `<env>_server_ip` for the server's IP, and `<env>_db_host` for the database host.
+- **Outputs:** `<env>_server_ip` for the server's IP. The database's `<env>_db_host` is not read by the CLI; it is the value for `DATABASE_HOST` in the secrets.
 - **Compose and Caddy:** `compose.<env>.yml` and `Caddyfile.<env>`. They are uploaded as `compose.yml` and `Caddyfile`.
 - **App container:** the compose service for the app is called `<app>_<env>`. It runs `/app/server` with `WEBSNOB_ENV=<env>`.
 

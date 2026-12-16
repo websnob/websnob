@@ -87,6 +87,7 @@ pub fn router(state: AppState, domain: &'static str) -> Router {
 
     let authenticated = Router::new()
         .resources("/books", |r| r.index(books::index).show(books::show))
+        .layer(middleware::from_fn(ensure_permissions_checked))
         .layer(middleware::from_fn_with_state(state.clone(), authenticate_session::<User>));
 
     Router::new()
@@ -96,13 +97,14 @@ pub fn router(state: AppState, domain: &'static str) -> Router {
 }
 ```
 
-A layer applies only to the routes declared before it in its own router, so a guest route can't end up behind the login by accident. See [Authentication]({{ '/guides/authentication.html' | relative_url }}).
+A layer applies only to the routes declared before it in its own router, so a guest route can't end up behind the login by accident. Every group of signed-in routes also gets `ensure_permissions_checked`, which turns away a response from a handler that checked no permission. See [Authentication]({{ '/guides/authentication.html' | relative_url }}) and [Permissions]({{ '/guides/permissions.html' | relative_url }}).
 
 To put a group under a common path, like an admin area, `nest` it:
 
 ```rust
 let admin = Router::new()
     .resources("/users", |r| r.index(admin::users::index).destroy(admin::users::destroy))
+    .layer(middleware::from_fn(ensure_permissions_checked))
     .layer(middleware::from_fn_with_state(state.clone(), authenticate_session::<Admin>));
 
 Router::new().nest("/admin", admin)
@@ -118,7 +120,7 @@ When you need an action beyond the seven, first look for a resource hiding in it
 .resource("/books/{id}/publication", |r| r.create(publications::create).destroy(publications::destroy))
 ```
 
-`POST /books/1/publication` publishes the book, and `DELETE` unpublishes it. Each new resource gets its own handler file with the standard actions, which keeps every file small and predictable.
+`POST /books/1/publication` publishes the book, and `DELETE` unpublishes it. The handlers read the book's id with `Path(id): Path<i64>`, as `show` does. Each new resource gets its own handler file with the standard actions, which keeps every file small and predictable.
 
 When there really is no resource, declare a single route. Use Websnob's `get` and `post`, which run the handler on the thread pool like a resource does:
 

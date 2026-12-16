@@ -44,8 +44,9 @@ blog/views/
 A handler takes the `Templates` extractor and renders a template by its path inside `views/`, with the data it needs:
 
 ```rust
-pub fn show(Path(id): Path<i64>, templates: Templates, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
+pub fn show(Path(id): Path<i64>, auth: Auth<User>, templates: Templates, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
     let book = books::table.find(id).first::<Book>(&mut *conn)?;
+    auth.permit(&book)?;
     Ok(templates.html("books/show.html", json!({ "book": book })))
 }
 ```
@@ -100,6 +101,12 @@ A page extends the layout and fills in the blocks:
 
 The `#errors` alert is where form errors without a field appear; see [Validations]({{ '/guides/validations.html' | relative_url }}).
 
+The `base.html` that `websnob new` creates has one more block, `nav`, which a page uses to highlight its link in the navigation bar:
+
+```html
+{% raw %}{% block nav %}{% set_global active_nav = "books" %}{% endblock %}{% endraw %}
+```
+
 ## Partials
 
 The new and edit pages show the same form. Put it in a partial, and include it from both:
@@ -116,7 +123,7 @@ The new and edit pages show the same form. Put it in a partial, and include it f
 {% endblock %}{% endraw %}
 ```
 
-An included partial sees the same variables as the page that includes it. To give it a different value under the name it expects, `set` it first:
+An included partial sees the same variables as the page that includes it. The new page has no `book`, so the partial checks for one before it reads it, as in `value="{% raw %}{% if book is defined %}{{ book.title }}{% endif %}{% endraw %}"`. To give it a different value under the name it expects, `set` it first:
 
 ```html
 {% raw %}{% set book = featured_book %}{% include "books/_card.html" %}{% endraw %}

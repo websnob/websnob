@@ -1,5 +1,7 @@
-use axum::Router;
 use axum::handler::Handler;
+use axum::{Extension, Router};
+
+use crate::permissions::Verb;
 
 use crate::spawn_blocking::{self, SpawnBlocking};
 
@@ -25,13 +27,17 @@ fn singular<S: Clone + Send + Sync + 'static>(path: &str) -> Resources<S> {
     }
 }
 
+// Each action's route carries its verb, which `Auth::permit` checks against.
 impl<S: Clone + Send + Sync + 'static> Resources<S> {
     pub fn index<F, T>(mut self, handler: F) -> Self
     where
         SpawnBlocking<F>: Handler<T, S>,
         T: 'static,
     {
-        self.router = self.router.route(&self.path, spawn_blocking::get(handler));
+        self.router = self.router.route(
+            &self.path,
+            spawn_blocking::get(handler).layer(Extension(Verb::Index)),
+        );
         self
     }
 
@@ -40,7 +46,10 @@ impl<S: Clone + Send + Sync + 'static> Resources<S> {
         SpawnBlocking<F>: Handler<T, S>,
         T: 'static,
     {
-        self.router = self.router.route(&self.path, spawn_blocking::post(handler));
+        self.router = self.router.route(
+            &self.path,
+            spawn_blocking::post(handler).layer(Extension(Verb::Create)),
+        );
         self
     }
 
@@ -49,9 +58,10 @@ impl<S: Clone + Send + Sync + 'static> Resources<S> {
         SpawnBlocking<F>: Handler<T, S>,
         T: 'static,
     {
-        self.router = self
-            .router
-            .route(&format!("{}/new", self.path), spawn_blocking::get(handler));
+        self.router = self.router.route(
+            &format!("{}/new", self.path),
+            spawn_blocking::get(handler).layer(Extension(Verb::New)),
+        );
         self
     }
 
@@ -60,9 +70,10 @@ impl<S: Clone + Send + Sync + 'static> Resources<S> {
         SpawnBlocking<F>: Handler<T, S>,
         T: 'static,
     {
-        self.router = self
-            .router
-            .route(&self.member_path, spawn_blocking::get(handler));
+        self.router = self.router.route(
+            &self.member_path,
+            spawn_blocking::get(handler).layer(Extension(Verb::Show)),
+        );
         self
     }
 
@@ -73,7 +84,7 @@ impl<S: Clone + Send + Sync + 'static> Resources<S> {
     {
         self.router = self.router.route(
             &format!("{}/edit", self.member_path),
-            spawn_blocking::get(handler),
+            spawn_blocking::get(handler).layer(Extension(Verb::Edit)),
         );
         self
     }
@@ -83,9 +94,10 @@ impl<S: Clone + Send + Sync + 'static> Resources<S> {
         SpawnBlocking<F>: Handler<T, S>,
         T: 'static,
     {
-        self.router = self
-            .router
-            .route(&self.member_path, spawn_blocking::put(handler));
+        self.router = self.router.route(
+            &self.member_path,
+            spawn_blocking::put(handler).layer(Extension(Verb::Update)),
+        );
         self
     }
 
@@ -94,9 +106,10 @@ impl<S: Clone + Send + Sync + 'static> Resources<S> {
         SpawnBlocking<F>: Handler<T, S>,
         T: 'static,
     {
-        self.router = self
-            .router
-            .route(&self.member_path, spawn_blocking::delete(handler));
+        self.router = self.router.route(
+            &self.member_path,
+            spawn_blocking::delete(handler).layer(Extension(Verb::Destroy)),
+        );
         self
     }
 }
@@ -113,5 +126,60 @@ impl<S: Clone + Send + Sync + 'static> ResourceExt<S> for Router<S> {
 
     fn resource(self, path: &str, f: impl FnOnce(Resources<S>) -> Resources<S>) -> Self {
         self.merge(f(singular(path)).router)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::Body;
+    use axum::http::{Method, Request};
+    use axum::{Extension, Router};
+    use tower::ServiceExt;
+
+    use super::ResourceExt;
+    use crate::permissions::Verb;
+
+    fn verb(Extension(verb): Extension<Verb>) -> String {
+        format!("{verb:?}")
+    }
+
+    async fn verb_of(router: &Router, method: Method, uri: &str) -> String {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .body(Body::empty())
+            .unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn every_action_carries_its_verb() {
+        let router = Router::new()
+            .resources("/items", |r| {
+                r.index(verb)
+                    .create(verb)
+                    .new(verb)
+                    .show(verb)
+                    .edit(verb)
+                    .update(verb)
+                    .destroy(verb)
+            })
+            .resource("/profile", |r| r.show(verb).edit(verb));
+        assert_eq!(verb_of(&router, Method::GET, "/items").await, "Index");
+        assert_eq!(verb_of(&router, Method::POST, "/items").await, "Create");
+        assert_eq!(verb_of(&router, Method::GET, "/items/new").await, "New");
+        assert_eq!(verb_of(&router, Method::GET, "/items/1").await, "Show");
+        assert_eq!(verb_of(&router, Method::GET, "/items/1/edit").await, "Edit");
+        assert_eq!(verb_of(&router, Method::PUT, "/items/1").await, "Update");
+        assert_eq!(
+            verb_of(&router, Method::DELETE, "/items/1").await,
+            "Destroy"
+        );
+        assert_eq!(verb_of(&router, Method::GET, "/profile").await, "Show");
+        assert_eq!(verb_of(&router, Method::GET, "/profile/edit").await, "Edit");
     }
 }

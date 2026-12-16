@@ -1,14 +1,13 @@
-//! Demo: the starting point `websnob new` copies for a new app.
+//! The Demo web app: its modules, and APP, what websnob knows about it at compile time.
 
 pub mod app_error;
 pub mod app_state;
 pub mod handlers;
-pub mod permissions;
 pub mod router;
 pub mod seeds;
 pub mod templates;
 
-pub use demo_models::{models, schema};
+pub use demo_models::{models, permissions, schema};
 
 #[cfg(test)]
 pub mod test_config;

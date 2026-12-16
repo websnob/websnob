@@ -5,9 +5,12 @@ use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
-/// Ends a request that takes longer than `timeout` with a 408, and reports it as an error grouped
+/// Ends a request that takes longer than `timeout` with a 503, and reports it as an error grouped
 /// by route, so the endpoints that time out show up as issues rather than only as slow
 /// transactions.
+///
+/// Not a 408, which says the client was too slow to send its request: browsers and proxies may
+/// resend a request answered with one, which would run a write twice, as the handler is still running.
 ///
 /// The handler itself keeps running on the blocking pool (it cannot be cancelled), so its queries
 /// are bounded by the pooled connections' `statement_timeout` instead (see `db`).
@@ -27,7 +30,7 @@ pub async fn request_timeout(
         Ok(response) => response,
         Err(_) => {
             tracing::error!(?timeout, "Request timed out: {method} {route}");
-            StatusCode::REQUEST_TIMEOUT.into_response()
+            StatusCode::SERVICE_UNAVAILABLE.into_response()
         }
     }
 }

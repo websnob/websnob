@@ -46,7 +46,7 @@ There's no server, no browser and no network. Requests go straight into the rout
 
 Tests run against PostgreSQL, not a mock, so constraints, triggers and queries behave as they do in production.
 
-Each test runs in a transaction that's rolled back when it ends, so tests can run in parallel without seeing each other's data, and nothing needs cleaning up. The test database is rebuilt from `schema.sql` before every run, so it always matches your migrations.
+Each test runs in a transaction that's rolled back when it ends, so tests can run in parallel without seeing each other's data, and nothing needs cleaning up. Every test run rebuilds the test database from `schema.sql`, once, before the first test, so it always matches your migrations.
 
 `app.conn()` gives the test the same connection the app uses, inside the same transaction. Use it to create records before a request, and to check them after:
 
@@ -55,7 +55,7 @@ let book = books::table
     .filter(books::title.eq("Dune"))
     .first::<Book>(&mut *app.conn())
     .unwrap();
-assert!(!book.published);
+assert_eq!(book.pages, 412);
 ```
 
 Diesel's own methods, like `first` and `get_result`, need the connection itself, so they take `&mut *app.conn()`. A function of yours that takes `&mut PgConnection`, like a model's `create`, also accepts `&mut app.conn()`, and the guides write it that way.
@@ -65,20 +65,22 @@ Diesel's own methods, like `first` and `get_result`, need the connection itself,
 Give each `New` struct a `Default` with valid values, and a `create` method (see [Models and Diesel]({{ '/guides/models.html' | relative_url }})). A test then sets only the fields it cares about:
 
 ```rust
-let book = NewBook { published: true, ..Default::default() }.create(&mut app.conn()).unwrap();
+let book = NewBook { published_at: None, ..Default::default() }.create(&mut app.conn()).unwrap();
 ```
 
 When a column must be unique, give each record a random value, like `format!("Book {}", rand::random::<u64>())`. Two tests inserting the same value at the same time make one wait for the other's transaction to end.
 
 ## Signing In
 
-Before the first test, the test seed, the `seed` function in `blog/src/test_config.rs`, creates one user, and one session for it, for each database connection the tests use. `login` signs the test in as that user without a request:
+Before the first test, the test seed, the `seed` function in `blog/src/test_config.rs`, creates one user for each database connection the tests use. `login` signs the test in as that user without a request, with the session cookie its sign-in form would have set:
 
 ```rust
 app.login("user").get("/books").await;
 ```
 
 Add a seed for each kind of account your app has, like `"admin"`, and sign in as it the same way. See [Authentication]({{ '/guides/authentication.html' | relative_url }}).
+
+`test_config.rs` also has `user(&mut app)`, the user `login("user")` signs in as, for records the test's user owns, and `other_user(&mut app)`, a new user no test signs in as, for records it mustn't reach. See [Permissions]({{ '/guides/permissions.html' | relative_url }}).
 
 ## Reading the Response
 

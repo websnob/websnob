@@ -1,8 +1,7 @@
 use chrono::{DateTime, Utc};
 use diesel::pg::PgConnection;
 use diesel::prelude::*;
-use websnob::auth::Authable;
-use websnob::error::WebsnobError;
+use websnob::auth::{Authable, SessionAuthable};
 
 use crate::schema::users;
 
@@ -15,18 +14,24 @@ pub struct User {
     #[serde(skip_serializing)]
     pub password_hash: String,
     pub created_at: DateTime<Utc>,
+    #[serde(skip_serializing)]
+    pub session_epoch: i64,
 }
 
 impl Authable for User {
     const AUTHABLE_TYPE: &'static str = "User";
-    const COOKIE_MAX_AGE_HOURS: Option<i64> = Some(super::SESSION_MAX_AGE_HOURS);
 
     fn authable_id(&self) -> i64 {
         self.id
     }
+}
 
-    fn authenticate(token: &str, conn: &mut PgConnection) -> Result<Self, WebsnobError> {
-        websnob::auth::find_by_session(conn, token, "users", super::SESSION_MAX_AGE_HOURS)
+impl SessionAuthable for User {
+    const TABLE: &'static str = "users";
+    const PERSISTENT_COOKIE: bool = true;
+
+    fn session_epoch(&self) -> i64 {
+        self.session_epoch
     }
 }
 

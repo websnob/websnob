@@ -56,12 +56,25 @@ impl Monitoring for Sentry {
     where
         S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
     {
-        sentry_tracing::layer().event_filter(|metadata| {
-            if metadata.fields().field("panic").is_some() {
-                return sentry_tracing::EventFilter::Breadcrumb;
-            }
-            sentry_tracing::default_event_filter(metadata)
-        })
+        use tracing::Level;
+        use tracing_subscriber::Layer;
+        use tracing_subscriber::filter::{LevelFilter, filter_fn};
+
+        let is_panic = |metadata: &tracing::Metadata| metadata.fields().field("panic").is_some();
+        // The breadcrumbs go first, so the error event that follows them carries them.
+        sentry_tracing::SpanLayer::new()
+            .with_filter(LevelFilter::INFO)
+            .and_then(
+                sentry_tracing::BreadcrumbLayer::new().with_filter(filter_fn(move |metadata| {
+                    matches!(*metadata.level(), Level::WARN | Level::INFO)
+                        || (*metadata.level() == Level::ERROR && is_panic(metadata))
+                })),
+            )
+            .and_then(
+                sentry_tracing::ErrorLayer::new().with_filter(filter_fn(move |metadata| {
+                    *metadata.level() == Level::ERROR && !is_panic(metadata)
+                })),
+            )
     }
 
     /// A hub per request, holding the request's transaction.

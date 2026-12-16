@@ -131,7 +131,7 @@ $ psql -d postgres -c "select 1"
 (1 row)
 ```
 
-TIP: You don't need to create any databases by hand. Websnob creates its development and test databases the first time it needs them.
+TIP: You don't need to create any databases by hand. Websnob creates its development and test databases, `<app>_dev` and `<app>_test`, the first time it needs them.
 {: .tip}
 
 ## Installing dbmate
@@ -191,7 +191,7 @@ You only need this before your first deploy. Servers run Linux, and `websnob dep
 $ rustup target add x86_64-unknown-linux-musl
 ```
 
-On Ubuntu, that's all: install the linker with `sudo apt install musl-tools`. On macOS, install a cross-compiling linker:
+On Ubuntu, install the linker with `sudo apt install musl-tools`, and you're done. On macOS, install a cross-compiling linker:
 
 ```bash
 $ brew install filosottile/musl-cross/musl-cross
@@ -235,7 +235,7 @@ diesel
  Version: 2.3.7
  Supported Backends: postgres
 $ websnob --version
-websnob 0.2.0
+websnob 0.3.0
 ```
 
 Your version numbers may be newer.

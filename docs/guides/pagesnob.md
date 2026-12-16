@@ -63,9 +63,10 @@ app.get("/books/new").await
 | Method | Does |
 |---|---|
 | `fill_input(name, value)` | Types into a text, number, date or hidden field, or a textarea |
+| `fill_input_with_id(id, value)` | The same, for a field found by its `id` |
 | `select_option(name, text)` | Chooses the option with that visible text |
 | `check_checkbox(name)`, `uncheck_checkbox(name)` | Ticks or clears a checkbox |
-| `check_checkbox_value(name, value)` | Ticks one of several checkboxes that share a name |
+| `check_checkbox_value(name, value)`, `uncheck_checkbox_value(name, value)` | Ticks or clears one of several checkboxes that share a name |
 | `attach_file(name, contents)` | Chooses a file for a `data-file-text` input |
 
 Disabled fields aren't submitted, as in a browser. Filling one in enables it, the way a script on the page would before the user types.

@@ -23,7 +23,7 @@ Run `websnob` from anywhere in the workspace. It acts on the workspace's `defaul
 $ websnob --project shop deploy
 ```
 
-The environments are `dev` and `test` locally, and `prod` on a server, plus `staging` when `websnob.toml` turns it on. A command that takes `--env` asks for one when you leave it out, unless there's only one to choose. Commands that work on the local database too call it `local`: it's the same database as `dev`, the name `secrets exec dev` uses, seen from your machine rather than from a server. See [Multiple Apps in One Workspace]({{ '/guides/multiple-apps.html' | relative_url }}).
+The environments are `dev` and `test` on your machine, and `prod` on a server, plus `staging` when `websnob.toml` turns it on. A command that takes `--env` asks for one when you leave it out, unless there's only one to choose. Commands that work on your development database too call it `dev`, as `secrets exec dev` does: `<app>_dev` on your machine. See [Multiple Apps in One Workspace]({{ '/guides/multiple-apps.html' | relative_url }}).
 
 `websnob help <command>` shows every option of a command.
 
@@ -33,7 +33,7 @@ The environments are `dev` and `test` locally, and `prod` on a server, plus `sta
 |---|---|
 | `websnob new <name>` | Copies the `demo` template to a new app and its models crate, with a new `MASTER_KEY` and settings. Outside a workspace, it makes `<name>/` a workspace and git repository of its own; at a workspace's root, it adds the app there. Uses the workspace's own `demo/` if it has one, otherwise the copy built into `websnob`. See [Getting Started]({{ '/guides/getting-started.html' | relative_url }}). |
 
-## The Local Database
+## The Development Database
 
 | Command | What it does |
 |---|---|
@@ -48,7 +48,7 @@ $ websnob secrets exec dev -- dbmate up
 
 ## Databases Anywhere
 
-These take `--env local`, `--env staging` or `--env prod`.
+These take `--env dev`, `--env staging` or `--env prod`.
 
 | Command | What it does |
 |---|---|
@@ -56,7 +56,7 @@ These take `--env local`, `--env staging` or `--env prod`.
 | `websnob dump --env <env>` | Saves the database to `/tmp/<app>_<env>_<time>.pgdump` |
 | `websnob dump --env <env> --schema-only` | Saves only the schema, as SQL you can compare with `schema.sql` |
 | `websnob restore --env <env> <file>` | Loads a dump into the database, replacing what's there |
-| `websnob psql --env <env>` | Opens `psql` on a server's database (`staging` or `prod` only) |
+| `websnob psql --env <env>` | Opens `psql` on the database: `<app>_dev` on your machine, or a server's over SSH |
 
 Restoring onto production asks you to type `yes restore production` first.
 
@@ -81,7 +81,7 @@ $ websnob run --env prod run_job reminders
 
 ## Secrets
 
-See [Secrets and Configuration]({{ '/guides/secrets.html' | relative_url }}).
+See [Secrets and Settings]({{ '/guides/secrets.html' | relative_url }}).
 
 | Command | What it does |
 |---|---|

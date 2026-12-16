@@ -40,6 +40,9 @@ pub trait TestConfigTrait {
     }
     fn seed(conn: &mut PgConnection, index: usize);
 
+    /// Who `app.login(name)` signs in as in test slot `index`: `SignIn::of` one of the accounts `seed` made.
+    fn sign_in(conn: &mut PgConnection, index: usize, name: &str) -> crate::session::SignIn;
+
     /// Headers every request carries: the `Host` and `X-Forwarded-Proto` a proxy adds, which release builds check.
     fn default_headers() -> Vec<(&'static str, &'static str)> {
         vec![("host", "localhost"), ("x-forwarded-proto", "https")]
@@ -104,10 +107,11 @@ impl TestHarness {
     }
 
     fn create_pool(schema_sql: &str, seed_fn: fn(&mut PgConnection, usize)) -> Arc<ConnPool> {
-        let db_url = crate::secrets::get("DATABASE_URL");
-        crate::db::find_or_create_database(&db_url);
-        crate::db::reset_database_schema(&db_url, schema_sql);
-        ConnPool::new(&db_url, MAX_CONCURRENT_TESTS, seed_fn)
+        let database = crate::db::database();
+        crate::db::find_or_create_database(&database);
+        let connection_string = database.connection_string();
+        crate::db::reset_database_schema(&connection_string, schema_sql);
+        ConnPool::new(&connection_string, MAX_CONCURRENT_TESTS, seed_fn)
     }
 }
 
@@ -124,11 +128,15 @@ struct ConnPool {
 }
 
 impl ConnPool {
-    fn new(db_url: &str, size: usize, seed_fn: fn(&mut PgConnection, usize)) -> Arc<Self> {
+    fn new(
+        connection_string: &str,
+        size: usize,
+        seed_fn: fn(&mut PgConnection, usize),
+    ) -> Arc<Self> {
         let slots = (0..size)
             .map(|i| {
-                let mut conn =
-                    PgConnection::establish(db_url).expect("Failed to pre-warm test connection");
+                let mut conn = PgConnection::establish(connection_string)
+                    .expect("Failed to pre-warm test connection");
 
                 seed_fn(&mut conn, i);
 
@@ -253,7 +261,14 @@ impl<C: TestConfigTrait> TestApp<C> {
 
     pub async fn validate_route(path: &str) {
         let test_harness = TestHarness::get::<C>();
-        let req = Request::builder().uri(path).body(Body::empty()).unwrap();
+        // The headers a proxy adds, so a release build's host and HTTPS checks let the request reach the router.
+        let req = C::default_headers()
+            .into_iter()
+            .fold(Request::builder().uri(path), |req, (name, value)| {
+                req.header(name, value)
+            })
+            .body(Body::empty())
+            .unwrap();
         let resp = test_harness
             .short_circuit_router
             .clone()
@@ -279,20 +294,48 @@ impl<C: TestConfigTrait> TestApp<C> {
         }
     }
 
+    /// The test's connection, until the guard is dropped: hold one at a time, so not `f(&mut app.conn(), &g(&mut app))` when `g` takes it too.
     pub fn conn(&self) -> ConnGuard {
         let conn = self.slot.lock().unwrap().take();
+        assert!(
+            conn.is_some(),
+            "app.conn() while the test's connection is in use: an earlier app.conn() guard is still alive, often in the same expression; bind values that need the connection to variables first"
+        );
         ConnGuard {
             conn,
             slot: self.slot.clone(),
         }
     }
 
-    pub fn login(&mut self, token: &str) -> &mut Self {
-        self.cookies = self.cookies.clone().add(Cookie::new(
-            "session",
-            format!("{}-token-{}", token, self.index),
-        ));
+    /// Signs in as the seeded account `name` (`TestConfigTrait::sign_in`), as its sign-in form would.
+    pub fn login(&mut self, name: &str) -> &mut Self {
+        let sign_in = C::sign_in(&mut self.conn(), self.index, name);
+        self.set_cookie(
+            crate::session::COOKIE_NAME,
+            &crate::session::cookie_value(sign_in),
+        );
         self
+    }
+
+    /// The value of the cookie `name` the next request sends, as one copied from the browser would be.
+    pub fn cookie(&self, name: &str) -> Option<String> {
+        self.cookies.get(name).map(|c| c.value().to_owned())
+    }
+
+    pub fn set_cookie(&mut self, name: &str, value: &str) {
+        self.cookies = self
+            .cookies
+            .clone()
+            .add(Cookie::new(name.to_owned(), value.to_owned()));
+    }
+
+    /// The session the next request sends, to read what the app saved in it.
+    pub fn session(&self) -> crate::session::Session {
+        let mut headers = HeaderMap::new();
+        if let Some(value) = self.cookie_header() {
+            headers.insert(axum::http::header::COOKIE, value);
+        }
+        crate::session::Session::from_headers(&headers)
     }
 
     pub fn set_header(&mut self, name: impl TryInto<HeaderName>, value: impl TryInto<HeaderValue>) {

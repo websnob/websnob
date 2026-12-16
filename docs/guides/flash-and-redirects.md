@@ -22,8 +22,15 @@ When a create, update or delete succeeds, the handler doesn't render a page. It 
 ```rust
 use websnob::flash::redirect_with_flash;
 
-pub fn create(jar: CookieJar, mut conn: DbConn, JsonOrForm(form): JsonOrForm<BookForm>) -> Result<Response, AppError> {
-    form.into_new().create(&mut *conn)?;
+pub fn create(
+    jar: CookieJar,
+    auth: Auth<User>,
+    mut conn: DbConn,
+    JsonOrForm(form): JsonOrForm<BookForm>,
+) -> Result<Response, AppError> {
+    let new_book = form.into_new();
+    auth.permit(&new_book)?;
+    new_book.create(&mut *conn)?;
     Ok(redirect_with_flash(jar, "/books", "Book created."))
 }
 ```
@@ -37,8 +44,10 @@ A flash message is shown once, on the page after the redirect. `redirect_with_fl
 ```rust
 use websnob::flash::{redirect, FlashExt};
 
-let jar = jar.flash_error("This book is checked out, so it can't be deleted.");
-Ok(redirect(jar, format!("/books/{}", book.id)))
+if !book.available {
+    let jar = jar.flash_error("This book is checked out, so it can't be deleted.");
+    return Ok(redirect(jar, "/books"));
+}
 ```
 
 | Method | `kind` |

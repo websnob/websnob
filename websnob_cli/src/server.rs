@@ -27,13 +27,6 @@ impl ServerEnv {
         }
     }
 
-    fn db_host_key(&self) -> &'static str {
-        match self {
-            ServerEnv::Prod => "prod_db_host",
-            ServerEnv::Staging => "staging_db_host",
-        }
-    }
-
     pub fn container(&self, project: &Project) -> String {
         format!("{}_{}", project.name, self.as_str())
     }
@@ -187,10 +180,6 @@ fn expand_home(path: &str, home: Option<&str>) -> Result<PathBuf> {
         }
         None => Ok(PathBuf::from(path)),
     }
-}
-
-pub fn db_host(project: &Project, env: ServerEnv) -> Result<String> {
-    terraform_output(&project.infrastructure_dir(), env.db_host_key())
 }
 
 /// Pipe stdout of an SSH command on `from` into stdin of an SSH command on `to`.

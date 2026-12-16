@@ -56,11 +56,18 @@ impl ConstraintList for Constraints {
 
 When a query breaks a mapped constraint, `?` turns it into a 422 with that message. An error with a field shows next to that field; one without shows at the top of the form. A constraint you haven't mapped becomes a 500, and is reported to your monitoring service.
 
-The handler doesn't need to do anything:
+The handler doesn't need to do anything beyond its `?`:
 
 ```rust
-pub fn create(jar: CookieJar, mut conn: DbConn, JsonOrForm(form): JsonOrForm<BookForm>) -> Result<Response, AppError> {
-    form.into_new().create(&mut *conn)?;
+pub fn create(
+    jar: CookieJar,
+    auth: Auth<User>,
+    mut conn: DbConn,
+    JsonOrForm(form): JsonOrForm<BookForm>,
+) -> Result<Response, AppError> {
+    let new_book = form.into_new();
+    auth.permit(&new_book)?;
+    new_book.create(&mut *conn)?;
     Ok(redirect_with_flash(jar, "/books", "Book created."))
 }
 ```
@@ -155,7 +162,7 @@ Fill in the form with one bad value, submit it, and check the 422 and its messag
 #[tokio::test]
 async fn test_create_with_duplicate_title() {
     let mut app = TestApp::new().await;
-    let existing = NewBook::default().create(&mut app.conn()).unwrap();
+    let existing = create_book(&mut app);
 
     app.login("user")
         .get("/books/new").await
@@ -167,4 +174,6 @@ async fn test_create_with_duplicate_title() {
 }
 ```
 
-Test each rule through both the new and the edit form, since `BookForm` and `UpdateBookForm` carry their own copies of the rules.
+`create_book` is the helper from [Getting Started]({{ '/guides/getting-started.html' | relative_url }}), which gives every book a random title: tests that insert the same title at the same time would wait on each other's unique index.
+
+Test each rule through both the new and the edit form, since `BookForm` and `UpdateBookForm` carry their own copies of the rules. The items' tests in `blog/src/handlers/items.rs` share one helper, `create_and_update_failure`, that does both.

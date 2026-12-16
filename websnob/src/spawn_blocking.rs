@@ -38,6 +38,17 @@ pub(crate) async fn in_request_context<R: Send + 'static>(
     .await
 }
 
+/// Runs a middleware's Diesel work on the blocking pool, so it never stalls the async runtime; a panic in it is the request's panic.
+pub(crate) async fn off_the_runtime<R: Send + 'static>(
+    f: impl FnOnce() -> R + Send + 'static,
+) -> R {
+    match in_request_context(f).await {
+        Ok(result) => result,
+        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        Err(error) => panic!("blocking work was cancelled: {error}"),
+    }
+}
+
 /// Runs a handler on the blocking pool, in the request's context (see `in_request_context`).
 async fn run_blocking(handler: impl FnOnce() -> Response + Send + 'static) -> Response {
     in_request_context(move || {

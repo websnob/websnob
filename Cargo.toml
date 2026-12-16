@@ -1,5 +1,5 @@
 [workspace]
-members = ["pagesnob", "websnob", "websnob_macros", "websnob_build", "websnob_cli", "demo", "demo_models"]
+members = ["pagesnob", "websnob", "websnob_build", "websnob_cli", "demo", "demo_models"]
 resolver = "3"
 
 # Speed up linking by not including variable inspection debugger info

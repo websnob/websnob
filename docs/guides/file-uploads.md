@@ -55,7 +55,7 @@ fn new(conn: ConnSource, templates: Templates) -> Self {
 }
 ```
 
-`AppState::new` reads the three secrets, so add them to every environment the server runs in, development included. Tests use `TestStorage` instead, which hands out fake URLs and stores nothing. Override `router()` in `impl TestConfigTrait for TestConfig`, in `blog/src/test_config.rs`:
+`AppState::new` reads the three secrets, so add them, with `websnob secrets edit`, to every environment the server runs in, development included. Tests use `TestStorage` instead, which hands out fake URLs and stores nothing. Override `router()` in `impl TestConfigTrait for TestConfig`, in `blog/src/test_config.rs`:
 
 ```rust
 use std::sync::{Arc, Mutex};
@@ -101,7 +101,7 @@ use websnob::storage_backend::StorageBackend;
 
 use crate::app_error::AppError;
 use crate::models::User;
-use crate::permissions::Permit;
+use crate::permissions::FileUpload;
 
 /// The folders a form may upload into, within the user's own folder.
 const UPLOAD_PREFIXES: &[&str] = &["books"];
@@ -117,7 +117,7 @@ pub fn upload_url(
     auth: Auth<User>,
     Json(params): Json<UploadUrlParams>,
 ) -> Result<impl IntoResponse, AppError> {
-    Permit::file_upload(&auth).check("write")?;
+    auth.permit_verb(&FileUpload, Verb::Create)?;
     let folder = format!("users/{}/", auth.id);
     let json = websnob::file_attachments::upload_url(&*storage, &folder, &params.prefix, UPLOAD_PREFIXES, &params.filename)?;
     Ok(Json(json))
@@ -130,12 +130,14 @@ Route it, among the signed-in routes:
 .route("/file-attachments/upload-url", websnob::spawn_blocking::post(file_attachments::upload_url))
 ```
 
-The signed-in routes are behind `ensure_permissions_checked`, so the handler checks a rule, like any other. Add it to `impl Permit` in `blog/src/permissions.rs`:
+The signed-in routes are behind `ensure_permissions_checked`, so the handler checks a rule, like any other. Its route isn't a resource's, so it gives the verb. Asking for an upload URL has no record of its own, so give it a marker type and an arm in `blog_models/src/permissions.rs`:
 
 ```rust
-pub fn file_upload(_auth: &User) -> Permissions {
-    Permissions::new().allow("write", true)
-}
+/// Asking for an upload URL: anyone signed in may upload into their own folder, and attaching the file is checked with its record.
+pub struct FileUpload;
+
+// in `permit_model!`
+FileUpload(_) => [Create],
 ```
 
 See [Permissions]({{ '/guides/permissions.html' | relative_url }}).
@@ -200,6 +202,8 @@ conn.transaction(|conn| {
     Ok::<_, AppError>(())
 })?;
 ```
+
+When the update also saves the rest of the form with `into_update`, which takes the form by value, take the two lists out of it first, with `std::mem::take(&mut form.new_file_blobs)`.
 
 `sync` creates the new attachments and deletes the ones the user removed. Removing a file is part of updating its record, so it's covered by the record's permission check; there's no separate endpoint to secure.
 

@@ -1,0 +1,8 @@
+{% for section in site.data.guides %}
+<h4>{{ section.section }}</h4>
+<ul>
+  {% for guide in section.guides %}
+  <li><a href="{{ guide.url | relative_url }}"{% if page.url == guide.url %} aria-current="page"{% endif %}>{{ guide.title }}</a>{% if guide.soon %}<span class="soon-badge">Soon</span>{% endif %}</li>
+  {% endfor %}
+</ul>
+{% endfor %}

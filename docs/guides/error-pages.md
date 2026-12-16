@@ -17,7 +17,7 @@ After reading this guide, you will know:
 
 ## One Template for Every Error
 
-Every app has a `views/error.html`. Websnob renders it for any 4xx or 5xx response that isn't JSON: an unknown path, a missing record, a signed-out visitor, a timeout or a panic. It gets two variables:
+Every app has a `views/error.html`. Websnob renders it for any 4xx or 5xx response that isn't JSON: an unknown path, a missing record, a form sent by a signed-out visitor, a timeout or a panic. A signed-out visitor who loads a page is sent to the sign-in page instead. It gets two variables:
 
 ```html
 {% raw %}<!DOCTYPE html>
@@ -55,7 +55,12 @@ pub async fn not_found() -> StatusCode {
 .fallback(not_found::not_found)
 ```
 
-A handler that looks up a record by id gets the same 404 when there's no such record: Diesel's `NotFound` error becomes one.
+A handler that looks up a record by id gets the same 404 when there's no such record: Diesel's `NotFound` error becomes one. Test that once per resource:
+
+```rust
+app.login("user").get("/books/0/edit").await;
+assert_eq!(app.status(), 404);
+```
 
 ## Errors That Stay JSON
 

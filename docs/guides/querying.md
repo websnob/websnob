@@ -32,10 +32,17 @@ pub struct IndexParams {
     desc: bool,
 }
 
-pub fn index(Query(params): Query<IndexParams>, templates: Templates, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
+pub fn index(
+    Query(params): Query<IndexParams>,
+    auth: Auth<User>,
+    templates: Templates,
+    mut conn: DbConn,
+) -> Result<impl IntoResponse, AppError> {
     ...
 }
 ```
+
+Every list query in an index filters to the books this user may see, and the handler checks the page it loaded with `auth.permits(&books)`. See [Permissions]({{ '/guides/permissions.html' | relative_url }}).
 
 `websnob::one` returns `1`, so the page starts at the first.
 
@@ -62,35 +69,47 @@ Diesel sends the search text as a parameter, never pasted into the SQL, so it ca
 `impl_order_with!` lists the columns a user may sort by, and the column to use otherwise:
 
 ```rust
+use crate::OrderWith;
+use crate::schema::books;
+
 websnob::impl_order_with!(books, id, "title" => title, "published_at" => published_at);
 ```
 
-It adds an `order_with` method to the table's boxed query. An unknown `sort` value falls back to the default column, so a hand-edited URL can't sort by a column you didn't list:
+It implements the `OrderWith` trait, from your app's `lib.rs`, for the table's boxed query. An unknown `sort` value falls back to the default column, so a hand-edited URL can't sort by a column you didn't list:
 
 ```rust
 books::table
-    .filter(filter)
     .into_boxed()
+    .filter(books::owner_id.eq(auth.id))
+    .filter(filter)
     .order_with(&params.sort, params.desc)
 ```
 
-Call `into_boxed()` first. It turns the query into one type, whatever its order, which `order_with` needs to choose the order at runtime.
+`into_boxed()` makes the query one type, whatever its order, which `order_with` needs to choose the order at runtime.
+
+`order_with` sorts one table's query. For a list that shows a column from another table, like each book's author, sort and page the books, then load the authors of that page in one query with `eq_any`; see [Associations]({{ '/guides/associations.html' | relative_url }}).
 
 ## Paginating
 
 Count the matching rows, then let `Pagination` work out the page:
 
 ```rust
-let total: i64 = books::table.filter(filter.clone()).count().get_result(&mut *conn)?;
+let total: i64 = books::table
+    .filter(books::owner_id.eq(auth.id))
+    .filter(filter.clone())
+    .count()
+    .get_result(&mut *conn)?;
 let pagination = Pagination::new(params.page, total, 25);
 
 let books = books::table
-    .filter(filter)
     .into_boxed()
+    .filter(books::owner_id.eq(auth.id))
+    .filter(filter)
     .order_with(&params.sort, params.desc)
     .offset(pagination.offset())
     .limit(pagination.per_page)
     .load::<Book>(&mut *conn)?;
+auth.permits(&books)?;
 
 Ok(templates.html("books/index.html", json!({
     "books": books,

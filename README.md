@@ -75,7 +75,7 @@ Websnob is built so that doesn't happen. A test like the one above takes a few m
 
 It's fast because the test harness does the expensive work once, not once per test:
 
-- The test database is rebuilt from `schema.sql` and seeded once, before the first test.
+- Every test run rebuilds the test database from `schema.sql` and seeds it, once, before the first test.
 - 8 connections are opened once and shared by every test, over a Unix socket.
 - The router is built once, and templates are compiled into the test binary.
 - There's no server, network or browser. A request is a function call into the router, and pages are read by [Pagesnob](https://websnob.github.io/websnob/guides/pagesnob.html), a simulated browser in Rust that mirrors Websnob's JavaScript exactly.
@@ -97,8 +97,10 @@ Router::new().resources("/books", |r| {
      .destroy(books::destroy)
 })
 
-pub fn create(jar: CookieJar, mut conn: DbConn, JsonOrForm(form): JsonOrForm<BookForm>) -> Result<Response, AppError> {
-    form.into_new().create(&mut *conn)?;
+pub fn create(jar: CookieJar, auth: Auth<User>, mut conn: DbConn, JsonOrForm(form): JsonOrForm<BookForm>) -> Result<Response, AppError> {
+    let new_book = form.into_new(auth.id);
+    auth.permit(&new_book)?;
+    new_book.create(&mut *conn)?;
     Ok(redirect_with_flash(jar, "/books", "Book created."))
 }
 ```
@@ -108,6 +110,8 @@ Each handler runs on a thread pool, with Axum's async server in front of it. You
 - The request's monitoring context and a test's frozen clock follow the handler onto its thread.
 - A handler can't be cancelled, so Postgres cancels a slow query instead, and its connection goes back to the pool.
 - Waiting for a connection, the slowest query and the request timeout are checked against each other when the code compiles.
+
+`Auth<User>` is the signed-in user, and `auth.permit` checks the app's rules for this route's action, here `Create`.
 
 Invalid input never reaches the handler: `JsonOrForm` validates the form and answers with a 422 and field-level errors. A database constraint, like a unique title, turns into a readable error the same way.
 
@@ -140,7 +144,7 @@ And none of them comes with a test browser that fills in forms and clicks button
 
 | Crate | Lines of code |
 |---|---|
-| `websnob`: routing, auth, sessions, permissions, flash, pagination, scheduling, secrets, monitoring, storage | ~3,900 |
+| `websnob`: routing, auth, sessions, permissions, flash, pagination, scheduling, secrets, monitoring, storage | ~4,100 |
 | `pagesnob`: the simulated browser for tests | ~1,200 |
 | `websnob.js`: navigation, forms and errors in the browser | ~350 |
 
@@ -166,7 +170,18 @@ A new app already has a home page, sign-in, a 404 page and a health check, with 
 
 **Prefer boring CRUD.** Most screens in a business application create, read, update or delete something. When a feature doesn't fit, look for the resource hiding in it: logging in is creating a session. Reach for background jobs only when CRUD can't do the job, and even then a scheduled function is often enough.
 
-**Make the safe path the only path.** Every handler must check permissions, or its response is replaced with a 403. Forgetting a check isn't a security hole waiting to be found: it's a failing test. Host validation, HTTPS and HSTS, secure cookies, CSRF protection and timeouts are on from the start.
+**Make the safe path the only path.** Who may do what lives in one `permit_model!` block, one arm per model, and every handler must check it, or its response is replaced with a 403. Forgetting a check isn't a security hole waiting to be found: it's a failing test. Host validation, HTTPS and HSTS, secure cookies, CSRF protection and timeouts are on from the start.
+
+```rust
+websnob::permit_model! {
+    (auth: &User) {
+        Book(book) => (book.owner_id == auth.id).then_some(All),
+        NewBook(book) => (book.owner_id == auth.id).then_some(Create),
+    }
+}
+```
+
+**Revocable over fast.** The session is an encrypted cookie, so there's no sessions table, but the signed-in account and its `session_epoch` are checked on every request. Signing out moves the epoch on, which ends every copy of the cookie at once, something a JWT can't do.
 
 **Minimal JavaScript.** Pages are rendered on the server, and there's no Node.js toolchain.
 
@@ -183,7 +198,8 @@ More in [The Websnob Way](https://websnob.github.io/websnob/guides/the-websnob-w
 | **Validation** | `garde` rules on forms, and database constraints mapped to field errors |
 | **Views** | Tera templates and layouts, reloaded live in development and embedded in release builds |
 | **Frontend** | Fetch-based navigation and form submission in one small script, styled with Tailwind CSS and DaisyUI |
-| **Auth** | Database sessions and bearer tokens, with permission rules in one place |
+| **Auth** | Encrypted cookie sessions, revocable through a per-account epoch, impersonation, and bearer tokens for API clients |
+| **Permissions** | Rules for every model in one `permit_model!` block, a 404 for records the user may not see, and a 403 for any handler that forgot to check |
 | **Testing** | `TestApp` and Pagesnob, a frozen clock for time-dependent code, and route checking |
 | **Background work** | Scheduled functions, with no job queue to run |
 | **Files** | Uploads straight to cloud storage, and downloads from a small CSV to millions of rows |
@@ -201,7 +217,6 @@ It's probably the wrong choice for real-time applications like chat or multiplay
 | Crate | What it is |
 |---|---|
 | [`websnob`](websnob/) | The framework |
-| [`websnob_macros`](websnob_macros/) | Its procedural macros |
 | [`pagesnob`](pagesnob/) | The simulated browser for tests |
 | [`websnob_build`](websnob_build/) | Helpers for an app's `build.rs` |
 | [`websnob_cli`](websnob_cli/) | The `websnob` command: new apps, databases, secrets and deploys |

@@ -36,10 +36,10 @@ List the app's jobs in `blog/src/scheduler.rs`:
 ```rust
 use websnob::schedule::{days, every, hours, minutes, weeks};
 
-pub fn scheduler(database_url: &str) {
-    every(hours(1), minutes(7), database_url, crate::services::sync_prices_every_hour);
-    every(days(1), hours(3), database_url, crate::services::send_overdue_reminders_every_day);
-    every(weeks(1), days(2) + hours(3), database_url, crate::services::send_weekly_digest);
+pub fn scheduler(connection_string: &str) {
+    every(hours(1), minutes(7), connection_string, crate::services::sync_prices_every_hour);
+    every(days(1), hours(3), connection_string, crate::services::send_overdue_reminders_every_day);
+    every(weeks(1), days(2) + hours(3), connection_string, crate::services::send_weekly_digest);
 }
 ```
 
@@ -57,8 +57,8 @@ Call `scheduler` from the `before_serve` of your `AppState`, which the server ru
 ```rust
 impl WebsnobState for AppState {
     // ...
-    fn before_serve(&self, database_url: &str) {
-        crate::scheduler::scheduler(database_url);
+    fn before_serve(&self, connection_string: &str) {
+        crate::scheduler::scheduler(connection_string);
     }
 }
 ```
@@ -87,7 +87,7 @@ use websnob::schedule::run_now;
 
 fn main() {
     let job = std::env::args().nth(1).expect("Usage: run_job <job>");
-    let url = websnob::secrets::get("DATABASE_URL");
+    let url = websnob::db::database().connection_string();
 
     let finished = match job.as_str() {
         "reminders" => run_now(&url, blog::services::send_overdue_reminders_every_day),
@@ -112,8 +112,10 @@ $ websnob run --env prod run_job reminders
 Some work starts with a user, but takes longer than a request may: an export of a million rows, say. Start it with `run_in_background`, and answer right away:
 
 ```rust
-pub fn create(State(source): State<ConnSource>, mut conn: DbConn, ...) -> Result<Response, AppError> {
-    let export = NewExport::default().create(&mut conn)?;
+pub fn create(State(source): State<ConnSource>, auth: Auth<User>, mut conn: DbConn) -> Result<Response, AppError> {
+    let new_export = NewExport { owner_id: auth.id, ..Default::default() };
+    auth.permit_verb(&new_export, Verb::Create)?;
+    let export = new_export.create(&mut conn)?;
     let export_id = export.id;
     websnob::db::run_in_background(&source, &mut conn, "export_books", move |conn| {
         exports::build(export_id, conn);

@@ -100,7 +100,9 @@ pub fn show(State(t): State<Arc<Translations>>, ...) -> Result<impl IntoResponse
 }
 ```
 
-`translate` falls back to English, then to the key itself, so it never fails.
+`translate` falls back to English, then to the key itself, so it never fails. The translations come from the templates, and the `AppState` that `websnob new` creates has the `FromRef` that lets a handler take them as `State<Arc<Translations>>`.
+
+A flash message is text built in Rust too, so translate it the same way: `redirect_with_flash(jar, "/books", t.translate(&auth.language, "Book created."))`.
 
 ## Testing Translations
 

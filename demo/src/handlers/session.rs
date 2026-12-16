@@ -10,12 +10,13 @@ use crate::app_error::AppError;
 use crate::models::User;
 use crate::schema::users;
 use crate::templates::Templates;
-use websnob::auth::{Authable, SessionExt};
+use websnob::auth::SessionAuthable;
 use websnob::db::DbConn;
 use websnob::error::WebsnobError;
 use websnob::flash::{FlashExt, redirect};
 use websnob::json_or_form::JsonOrForm;
 use websnob::middlewares::authenticate_session::safe_return_to;
+use websnob::session::Session;
 
 #[derive(Deserialize, Validate)]
 pub struct Credentials {
@@ -34,9 +35,9 @@ pub struct NewParams {
     return_to: Option<String>,
 }
 
-pub fn new(jar: CookieJar, Query(params): Query<NewParams>, mut conn: DbConn, templates: Templates) -> Response {
+pub fn new(session: Session, Query(params): Query<NewParams>, mut conn: DbConn, templates: Templates) -> Response {
     let return_to = safe_return_to(params.return_to.as_deref());
-    if User::authenticate_jar(&jar, &mut conn).is_some() {
+    if User::from_session(&session, &mut conn).is_ok() {
         return (StatusCode::SEE_OTHER, [("Location", return_to.unwrap_or("/items"))]).into_response();
     }
     templates.html("session/new.html", serde_json::json!({ "return_to": return_to }))
@@ -44,6 +45,7 @@ pub fn new(jar: CookieJar, Query(params): Query<NewParams>, mut conn: DbConn, te
 
 pub fn create(
     jar: CookieJar,
+    session: Session,
     mut conn: DbConn,
     JsonOrForm(creds): JsonOrForm<Credentials>,
 ) -> Result<Response, AppError> {
@@ -59,13 +61,14 @@ pub fn create(
         return Err(AppError::from(WebsnobError::one("Invalid credentials")));
     };
 
-    let jar = jar.create_session::<User>(&mut conn, user.id)?.flash_success("Welcome back!");
+    session.sign_in(user);
+    let jar = jar.flash_success("Welcome back!");
     Ok(redirect(jar, safe_return_to(creds.return_to.as_deref()).unwrap_or("/items")))
 }
 
-pub fn destroy(jar: CookieJar, mut conn: DbConn) -> Result<Response, AppError> {
-    let jar = jar.destroy_session(&mut conn)?.flash_success("You have been signed out.");
-    Ok(redirect(jar, "/"))
+pub fn destroy(jar: CookieJar, session: Session, mut conn: DbConn) -> Result<Response, AppError> {
+    session.sign_out::<User>(&mut conn)?;
+    Ok(redirect(jar.flash_success("You have been signed out."), "/"))
 }
 
 #[cfg(test)]
@@ -136,13 +139,50 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_destroy_revokes_the_token() {
+    async fn test_destroy_signs_out_every_copy_of_the_cookie() {
         let mut app = TestApp::new().await;
-        app.login("user").delete("/session").await;
+        app.login("user");
+        let copied = app.cookie("session").unwrap();
+        app.delete("/session").await;
         assert_eq!(app.status(), 200);
 
-        // A copy of the old cookie, as a stolen one would be, no longer works.
-        app.login("user").get("/items").await;
+        // A copy of the old cookie, as a stolen one or another browser's would be, no longer works.
+        app.set_cookie("session", &copied);
+        app.get("/items").await;
+        assert!(app.has_button("Sign in"));
+    }
+
+    #[tokio::test]
+    async fn test_sign_in_after_sign_out_works_again() {
+        let mut app = TestApp::new().await;
+        let username = format!("user-{}", app.index);
+        app.login("user").delete("/session").await;
+        app.get("/session/new")
+            .await
+            .fill_input("username", &username)
+            .fill_input("password", "password")
+            .click_button("Sign in")
+            .await;
+        assert!(app.has_text("Welcome back!"));
+        app.get("/items").await;
+        assert!(app.has_text("New Item"));
+    }
+
+    #[tokio::test]
+    async fn test_a_tampered_cookie_is_signed_out() {
+        let mut app = TestApp::new().await;
+        app.login("user");
+        let tampered = app.cookie("session").unwrap().replace(|c: char| c.is_ascii_digit(), "x");
+        app.set_cookie("session", &tampered);
+        app.get("/items").await;
+        assert!(app.has_button("Sign in"));
+    }
+
+    #[tokio::test]
+    async fn test_an_expired_sign_in_is_signed_out() {
+        let mut app = TestApp::new().await;
+        let tomorrow = websnob::clock::now() + std::time::Duration::from_secs(25 * 3600);
+        websnob::clock::NOW.scope(tomorrow, app.login("user").get("/items")).await;
         assert!(app.has_button("Sign in"));
     }
 

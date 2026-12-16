@@ -1,16 +1,16 @@
 use axum::extract::{FromRef, FromRequestParts, Request, State};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum_extra::extract::cookie::CookieJar;
 
-use crate::auth::Authable;
+use crate::auth::SessionAuthable;
 use crate::db::{ConnSource, DbConn};
 use crate::error::WebsnobError;
+use crate::session::Session;
 
 /// Like `authenticate_session`, but lets a request without a valid session through, unidentified.
-pub async fn identify_session<T: Authable, S>(
+pub async fn identify_session<T: SessionAuthable, S>(
     State(state): State<S>,
-    jar: CookieJar,
+    session: Session,
     req: Request,
     next: Next,
 ) -> Response
@@ -18,10 +18,13 @@ where
     ConnSource: FromRef<S>,
     S: Send + Sync,
 {
-    // Without a cookie there is nobody to look up, so the request needs no connection.
-    let Some(token) = jar.get("session").map(|c| c.value().to_owned()) else {
+    // Without a live sign-in there is nobody to look up, so the request needs no connection.
+    if !session
+        .signed_in()
+        .is_some_and(|sign_in| sign_in.is_live_for::<T>())
+    {
         return next.run(req).await;
-    };
+    }
 
     let (mut parts, body) = req.into_parts();
     let conn = match DbConn::from_request_parts(&mut parts, &state).await {
@@ -31,14 +34,12 @@ where
     let mut req = Request::from_parts(parts, body);
 
     // Diesel blocks, so the lookup runs on the blocking pool, in the request's trace and at its time.
-    let (conn, authable) = crate::spawn_blocking::in_request_context(move || {
+    let (conn, authable) = crate::spawn_blocking::off_the_runtime(move || {
         let mut conn = conn;
-        let authable = T::authenticate(&token, &mut conn);
+        let authable = T::from_session(&session, &mut conn);
         (conn, authable)
     })
-    .await
-    // A panic in the lookup is the request's panic, for the panic middleware to report, not a signed-out visitor.
-    .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()));
+    .await;
 
     // Only a missing or expired session makes an anonymous visitor; a failing database is the request's error.
     match authable {

@@ -1,31 +1,101 @@
+use std::backtrace::Backtrace;
 use std::ops::Deref;
 
 use axum::extract::{FromRequestParts, Request};
 use axum::http::request::Parts;
-use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
-use diesel::pg::PgConnection;
+use diesel::pg::{Pg, PgConnection};
 use diesel::prelude::*;
 
 use crate::error::WebsnobError;
 use crate::monitoring_backend;
+use crate::permissions::{Permittable, Verb, mark_checked};
+use crate::session::{Session, SignIn};
 
+/// An account a request can be made as: what monitoring reports and permissions check.
 pub trait Authable: Clone + Send + Sync + 'static {
     const AUTHABLE_TYPE: &'static str;
-    fn authenticate(token: &str, conn: &mut PgConnection) -> Result<Self, WebsnobError>;
 
-    /// The primary key; what `sessions.authable_id` points at.
+    /// The primary key, which monitoring reports and a session's sign-in points at.
     fn authable_id(&self) -> i64;
 
-    /// How long the session cookie lasts; `None` ends it with the browser session.
-    const COOKIE_MAX_AGE_HOURS: Option<i64> = None;
+    /// Fails with a 403 unless this account may do `verb` to `model`, by the app's `permit_model!` rules.
+    fn permit_verb<M: Permittable<Self>>(&self, model: &M, verb: Verb) -> Result<(), WebsnobError> {
+        model.permit(verb, self)
+    }
+
+    /// Whether this account may do `verb` to `model`, to show or hide a button; asking doesn't count as the request's permission check.
+    fn can<M: Permittable<Self>>(&self, model: &M, verb: Verb) -> bool {
+        model.allows(verb, self)
+    }
+
+    /// Fails with a 403 unless this account may do `verb` to every one of `models`; an empty list passes.
+    fn permits_verb<M: Permittable<Self>>(
+        &self,
+        models: &[M],
+        verb: Verb,
+    ) -> Result<(), WebsnobError> {
+        mark_checked();
+        models.iter().try_for_each(|model| model.permit(verb, self))
+    }
+}
+
+/// An account that signs in to the session cookie (`identify_session`, `authenticate_session`).
+pub trait SessionAuthable: Authable + QueryableByName<Pg> {
+    /// The accounts' table, with an `id` and a `session_epoch BIGINT NOT NULL DEFAULT 0` column.
+    const TABLE: &'static str;
+
+    /// How long a sign-in lasts.
+    const SESSION_MAX_AGE_HOURS: i64 = 24;
+
+    /// Whether the cookie outlives the browser session, until the sign-in expires.
+    const PERSISTENT_COOKIE: bool = false;
 
     /// Where `authenticate_session` sends a signed-out browser: this account type's sign-in page.
     const SIGN_IN_PATH: &'static str = "/session/new";
 
-    fn authenticate_jar(jar: &CookieJar, conn: &mut PgConnection) -> Option<Self> {
-        let token = jar.get("session")?.value();
-        Self::authenticate(token, conn).ok()
+    /// The `session_epoch` column: a session signed in at another epoch is signed out.
+    fn session_epoch(&self) -> i64;
+
+    /// The account `sign_in` names, unless its epoch has moved on since; type and expiry are checked by `from_session`.
+    fn find_signed_in(sign_in: &SignIn, conn: &mut PgConnection) -> Result<Self, WebsnobError> {
+        use diesel::sql_types::BigInt;
+        diesel::sql_query(format!(
+            "SELECT * FROM \"{}\" WHERE id = $1 AND session_epoch = $2",
+            Self::TABLE
+        ))
+        .bind::<BigInt, _>(sign_in.authable_id)
+        .bind::<BigInt, _>(sign_in.session_epoch)
+        .get_result(conn)
+        .map_err(|error| match error {
+            diesel::result::Error::NotFound => WebsnobError::Unauthorized,
+            // A database that fails is not a signed-out user.
+            error => WebsnobError::from_diesel(error, &[]),
+        })
     }
+
+    /// The account the session is signed in as, or `Unauthorized`.
+    fn from_session(session: &Session, conn: &mut PgConnection) -> Result<Self, WebsnobError> {
+        let sign_in = session
+            .signed_in()
+            .filter(|sign_in| sign_in.is_live_for::<Self>())
+            .ok_or(WebsnobError::Unauthorized)?;
+        Self::find_signed_in(&sign_in, conn)
+    }
+
+    /// Signs the account out everywhere, by moving its `session_epoch` past every cookie's.
+    fn end_sessions(conn: &mut PgConnection, id: i64) -> QueryResult<usize> {
+        diesel::sql_query(format!(
+            "UPDATE \"{}\" SET session_epoch = session_epoch + 1 WHERE id = $1",
+            Self::TABLE
+        ))
+        .bind::<diesel::sql_types::BigInt, _>(id)
+        .execute(conn)
+    }
+}
+
+/// An account that authenticates with an `Authorization: Bearer` token (`authenticate_bearer`).
+pub trait BearerAuthable: Authable {
+    fn authenticate(token: &str, conn: &mut PgConnection) -> Result<Self, WebsnobError>;
 }
 
 /// Marks everything monitoring records for the rest of the request with who made it, so an
@@ -36,7 +106,30 @@ pub(crate) fn monitor_user<T: Authable>(authable: &T, req: &mut Request) {
     req.extensions_mut().insert(monitored_user);
 }
 
-pub struct Auth<T: Authable>(pub T);
+/// The signed-in account, with the verb of the resource route the request came through, if it did.
+pub struct Auth<T: Authable>(pub T, Option<Verb>);
+
+impl<T: Authable> Auth<T> {
+    /// `permit_verb` with the verb of the resource route the request came through.
+    pub fn permit<M: Permittable<T>>(&self, model: &M) -> Result<(), WebsnobError> {
+        self.0.permit_verb(model, self.verb()?)
+    }
+
+    /// `permits_verb` with the verb of the resource route the request came through.
+    pub fn permits<M: Permittable<T>>(&self, models: &[M]) -> Result<(), WebsnobError> {
+        self.0.permits_verb(models, self.verb()?)
+    }
+
+    fn verb(&self) -> Result<Verb, WebsnobError> {
+        self.1.ok_or_else(|| WebsnobError::Internal {
+            msg:
+                "This route has no verb: only routes added with `resources` or `resource` carry one"
+                    .into(),
+            hint: Some("Call `permit_verb` or `permits_verb` with the verb instead.".into()),
+            backtrace: Backtrace::force_capture(),
+        })
+    }
+}
 
 impl<T: Authable> Deref for Auth<T> {
     type Target = T;
@@ -49,11 +142,12 @@ impl<S: Send + Sync, T: Authable> FromRequestParts<S> for Auth<T> {
     type Rejection = WebsnobError;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        let verb = parts.extensions.get::<Verb>().copied();
         parts
             .extensions
             .get::<T>()
             .cloned()
-            .map(Auth)
+            .map(|authable| Auth(authable, verb))
             .ok_or(WebsnobError::Unauthorized)
     }
 }
@@ -64,241 +158,141 @@ pub fn generate_token() -> String {
     hex::encode(bytes)
 }
 
-// The columns of the `sessions` table every app has that websnob reads and writes.
-diesel::table! {
-    sessions (id) {
-        id -> Int8,
-        authable_id -> Int8,
-        authable_type -> Text,
-        token -> Text,
-    }
-}
-
-/// The `table` row that `token` signs in as `T`, unless its session is older than `max_age_hours`: the usual `Authable::authenticate`.
-pub fn find_by_session<T>(
-    conn: &mut PgConnection,
-    token: &str,
-    table: &'static str,
-    max_age_hours: i64,
-) -> Result<T, WebsnobError>
-where
-    T: Authable + diesel::QueryableByName<diesel::pg::Pg>,
-{
-    use diesel::sql_types::{Text, Timestamptz};
-    let expires_after = crate::clock::now() - chrono::Duration::hours(max_age_hours);
-    diesel::sql_query(format!(
-        "SELECT \"{table}\".* FROM \"{table}\" JOIN sessions ON sessions.authable_id = \"{table}\".id \
-         WHERE sessions.token = $1 AND sessions.authable_type = $2 AND sessions.created_at > $3"
-    ))
-    .bind::<Text, _>(token)
-    .bind::<Text, _>(T::AUTHABLE_TYPE)
-    .bind::<Timestamptz, _>(expires_after)
-    .get_result(conn)
-    .map_err(|error| match error {
-        diesel::result::Error::NotFound => WebsnobError::Unauthorized,
-        // A database that fails is not a signed-out user.
-        error => WebsnobError::from_diesel(error, &[]),
-    })
-}
-
-/// Signing in and out: a `sessions` row and the `session` cookie holding its token.
-pub trait SessionExt {
-    fn create_session<T: Authable>(
-        self,
-        conn: &mut PgConnection,
-        authable_id: i64,
-    ) -> QueryResult<CookieJar>;
-    fn destroy_session(self, conn: &mut PgConnection) -> QueryResult<CookieJar>;
-}
-
-impl SessionExt for CookieJar {
-    fn create_session<T: Authable>(
-        self,
-        conn: &mut PgConnection,
-        authable_id: i64,
-    ) -> QueryResult<CookieJar> {
-        let token = generate_token();
-        diesel::insert_into(sessions::table)
-            .values((
-                sessions::authable_id.eq(authable_id),
-                sessions::authable_type.eq(T::AUTHABLE_TYPE),
-                sessions::token.eq(&token),
-            ))
-            .execute(conn)?;
-        Ok(self.add(session_cookie::<T>(token)))
-    }
-
-    fn destroy_session(self, conn: &mut PgConnection) -> QueryResult<CookieJar> {
-        let token = self
-            .get("session")
-            .map(|c| c.value().to_owned())
-            .unwrap_or_default();
-        // Reports a failed delete, rather than saying signed out while the token still works.
-        diesel::delete(sessions::table.filter(sessions::token.eq(&token))).execute(conn)?;
-        Ok(self.remove(_cookie("session", String::new())))
-    }
-}
-
-/// The `session` cookie for a token of `T`, lasting `T::COOKIE_MAX_AGE_HOURS`.
-pub fn session_cookie<T: Authable>(token: String) -> Cookie<'static> {
-    let mut cookie = _cookie("session", token);
-    if let Some(hours) = T::COOKIE_MAX_AGE_HOURS {
-        cookie.set_max_age(time::Duration::hours(hours));
-    }
-    cookie
-}
-
-// Secure outside debug builds, where the app is served over https.
-fn _cookie(name: &'static str, value: String) -> Cookie<'static> {
-    Cookie::build((name, value))
-        .http_only(true)
-        .path("/")
-        .same_site(SameSite::Lax)
-        .secure(!cfg!(debug_assertions))
-        .build()
-}
-
-pub trait CookieJarExt {
-    fn save_impersonator(self) -> CookieJar;
-    fn impersonator_token(&self) -> Option<String>;
-    fn restore_impersonator(self, token: &str) -> CookieJar;
-}
-
-impl CookieJarExt for CookieJar {
-    fn save_impersonator(self) -> CookieJar {
-        let token = self
-            .get("session")
-            .map(|c| c.value().to_owned())
-            .unwrap_or_default();
-        let cookie = _cookie("impersonator_session", token);
-        self.add(cookie)
-    }
-
-    fn impersonator_token(&self) -> Option<String> {
-        self.get("impersonator_session")
-            .map(|c| c.value().to_owned())
-    }
-
-    fn restore_impersonator(self, token: &str) -> CookieJar {
-        let jar = self.add(_cookie("session", token.to_owned()));
-        let removal = _cookie("impersonator_session", String::new());
-        jar.remove(removal)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[derive(Clone)]
-    struct BrowserSession;
-
-    impl Authable for BrowserSession {
-        const AUTHABLE_TYPE: &'static str = "BrowserSession";
-        fn authenticate(_token: &str, _conn: &mut PgConnection) -> Result<Self, WebsnobError> {
-            Err(WebsnobError::Unauthorized)
-        }
-        fn authable_id(&self) -> i64 {
-            1
-        }
-    }
-
-    #[derive(Clone)]
-    struct Remembered;
-
-    impl Authable for Remembered {
-        const AUTHABLE_TYPE: &'static str = "Remembered";
-        const COOKIE_MAX_AGE_HOURS: Option<i64> = Some(24);
-        fn authenticate(_token: &str, _conn: &mut PgConnection) -> Result<Self, WebsnobError> {
-            Err(WebsnobError::Unauthorized)
-        }
-        fn authable_id(&self) -> i64 {
-            1
-        }
-    }
-
-    #[test]
-    fn session_cookie_is_http_only_and_same_site() {
-        let cookie = session_cookie::<BrowserSession>("token".into());
-        assert_eq!((cookie.name(), cookie.value()), ("session", "token"));
-        assert_eq!(cookie.http_only(), Some(true));
-        assert_eq!(cookie.path(), Some("/"));
-        assert_eq!(cookie.same_site(), Some(SameSite::Lax));
-        // Tests are debug builds, served over plain http.
-        assert_eq!(cookie.secure(), Some(false));
-    }
-
-    #[test]
-    fn session_cookie_ends_with_the_browser_unless_the_authable_sets_a_max_age() {
-        assert_eq!(session_cookie::<BrowserSession>("t".into()).max_age(), None);
-        assert_eq!(
-            session_cookie::<Remembered>("t".into()).max_age(),
-            Some(time::Duration::hours(24))
-        );
-    }
     #[derive(Clone, Debug, diesel::QueryableByName)]
     struct Member {
         #[diesel(sql_type = diesel::sql_types::BigInt)]
         id: i64,
         #[diesel(sql_type = diesel::sql_types::Text)]
         name: String,
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        session_epoch: i64,
     }
 
     impl Authable for Member {
         const AUTHABLE_TYPE: &'static str = "Member";
-        fn authenticate(token: &str, conn: &mut PgConnection) -> Result<Self, WebsnobError> {
-            find_by_session(conn, token, "members", 24)
-        }
         fn authable_id(&self) -> i64 {
             self.id
         }
     }
 
-    // A connection whose sessions and members are temporary tables, gone when the test transaction rolls back.
-    fn conn_with_a_member() -> PgConnection {
+    impl SessionAuthable for Member {
+        const TABLE: &'static str = "members";
+        fn session_epoch(&self) -> i64 {
+            self.session_epoch
+        }
+    }
+
+    // A connection whose members are a temporary table, gone when the test transaction rolls back.
+    fn conn_with_members() -> PgConnection {
         use diesel::connection::SimpleConnection;
         crate::secrets::set_env(crate::secrets::Env::Test);
-        let url = crate::secrets::get("DATABASE_URL");
-        crate::db::find_or_create_database(&url);
-        let mut conn = PgConnection::establish(&url).unwrap();
+        let database = crate::db::database();
+        crate::db::find_or_create_database(&database);
+        let mut conn = PgConnection::establish(&database.connection_string()).unwrap();
         conn.begin_test_transaction().unwrap();
         conn.batch_execute(
-            "CREATE TEMP TABLE sessions (id BIGINT GENERATED ALWAYS AS IDENTITY, authable_id BIGINT NOT NULL, \
-             authable_type TEXT NOT NULL, token TEXT NOT NULL, created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()); \
-             CREATE TEMP TABLE members (id BIGINT PRIMARY KEY, name TEXT NOT NULL); \
-             INSERT INTO members VALUES (1, 'Ada'), (2, 'Bob'); \
-             INSERT INTO sessions (authable_id, authable_type, token, created_at) VALUES \
-             (1, 'Member', 'live', now() - interval '23 hours'), \
-             (2, 'Member', 'expired', now() - interval '25 hours'), \
-             (2, 'Other', 'other-type', now())",
+            "CREATE TEMP TABLE members (id BIGINT PRIMARY KEY, name TEXT NOT NULL, session_epoch BIGINT NOT NULL DEFAULT 0); \
+             INSERT INTO members (id, name) VALUES (1, 'Ada'), (2, 'Bob')",
         )
         .unwrap();
         conn
     }
 
-    #[test]
-    fn find_by_session_finds_the_member_of_a_live_session() {
-        let mut conn = conn_with_a_member();
-        let member = Member::authenticate("live", &mut conn).unwrap();
-        assert_eq!((member.id, member.name.as_str()), (1, "Ada"));
+    fn member(conn: &mut PgConnection, id: i64) -> Member {
+        diesel::sql_query("SELECT * FROM members WHERE id = $1")
+            .bind::<diesel::sql_types::BigInt, _>(id)
+            .get_result(conn)
+            .unwrap()
+    }
+
+    fn session_of(sign_in: SignIn) -> Session {
+        let mut headers = axum::http::HeaderMap::new();
+        let cookie = format!("session={}", crate::session::cookie_value(sign_in));
+        headers.insert(axum::http::header::COOKIE, cookie.parse().unwrap());
+        Session::from_headers(&headers)
     }
 
     #[test]
-    fn find_by_session_refuses_unknown_expired_and_other_types_of_sessions() {
-        let mut conn = conn_with_a_member();
-        for token in ["unknown", "expired", "other-type"] {
-            let result = Member::authenticate(token, &mut conn);
+    fn test_from_session_finds_the_signed_in_member() {
+        let mut conn = conn_with_members();
+        let ada = member(&mut conn, 1);
+        let found = Member::from_session(&session_of(SignIn::of(&ada)), &mut conn).unwrap();
+        assert_eq!((found.id, found.name.as_str()), (1, "Ada"));
+    }
+
+    #[test]
+    fn test_from_session_refuses_expired_other_types_and_old_epochs() {
+        let mut conn = conn_with_members();
+        let ada = member(&mut conn, 1);
+        let expired = SignIn {
+            expires_at: crate::clock::now() - chrono::Duration::seconds(1),
+            ..SignIn::of(&ada)
+        };
+        let other_type = SignIn {
+            authable_type: "Other".into(),
+            ..SignIn::of(&ada)
+        };
+        let live = SignIn::of(&ada);
+        Member::end_sessions(&mut conn, ada.id).unwrap();
+        for (name, sign_in) in [
+            ("expired", expired),
+            ("other type", other_type),
+            ("old epoch", live),
+        ] {
+            let result = Member::from_session(&session_of(sign_in), &mut conn);
             assert!(
                 matches!(result, Err(WebsnobError::Unauthorized)),
-                "{token}: {result:?}"
+                "{name}: {result:?}"
             );
         }
+        let fresh = member(&mut conn, 1);
+        assert!(Member::from_session(&session_of(SignIn::of(&fresh)), &mut conn).is_ok());
     }
 
     #[test]
-    fn find_by_session_reports_a_failing_database_rather_than_signing_out() {
-        let mut conn = conn_with_a_member();
-        let result = find_by_session::<Member>(&mut conn, "live", "no_such_table", 24);
+    fn test_ending_sessions_leaves_other_members_signed_in() {
+        let mut conn = conn_with_members();
+        let bob = member(&mut conn, 2);
+        Member::end_sessions(&mut conn, 1).unwrap();
+        assert!(Member::from_session(&session_of(SignIn::of(&bob)), &mut conn).is_ok());
+    }
+
+    #[test]
+    fn test_signing_out_ends_every_session_of_the_member() {
+        let mut conn = conn_with_members();
+        let ada = member(&mut conn, 1);
+        let this_browser = session_of(SignIn::of(&ada));
+        let other_browser = session_of(SignIn::of(&ada));
+        this_browser.sign_out::<Member>(&mut conn).unwrap();
+        assert_eq!(this_browser.signed_in(), None);
+        assert!(Member::from_session(&other_browser, &mut conn).is_err());
+    }
+
+    #[test]
+    fn test_a_failing_database_is_reported_rather_than_signing_out() {
+        let mut conn = conn_with_members();
+        #[derive(Clone, Debug, diesel::QueryableByName)]
+        struct Ghost {
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            id: i64,
+        }
+        impl Authable for Ghost {
+            const AUTHABLE_TYPE: &'static str = "Ghost";
+            fn authable_id(&self) -> i64 {
+                self.id
+            }
+        }
+        impl SessionAuthable for Ghost {
+            const TABLE: &'static str = "no_such_table";
+            fn session_epoch(&self) -> i64 {
+                0
+            }
+        }
+        let result = Ghost::from_session(&session_of(SignIn::of(&Ghost { id: 1 })), &mut conn);
         assert!(
             matches!(result, Err(WebsnobError::Internal { .. })),
             "{result:?}"

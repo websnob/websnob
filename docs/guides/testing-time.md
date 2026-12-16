@@ -50,6 +50,13 @@ To freeze the clock in an ordinary, synchronous unit test, use `sync_scope`:
 let status = websnob::clock::NOW.sync_scope(christmas, || book_status(&book));
 ```
 
+The test's sign-in ages with the clock too: `login("user")` signs in at the time it's called, outside the scope above, so a day later in the scope the sign-in has expired, as the test relies on. To test what a signed-in user sees weeks later, like a fine for a book returned late, call the service in a `sync_scope` instead of going through the page:
+
+```rust
+let later = websnob::clock::now() + chrono::Duration::days(30);
+websnob::clock::NOW.sync_scope(later, || services::return_book(&mut app.conn(), &loan)).unwrap();
+```
+
 Tests don't sleep. To test what happens an hour later, freeze the clock an hour later.
 
 ## The Database's Clock

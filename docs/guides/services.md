@@ -67,19 +67,21 @@ When the same thing can happen from a page and from an API, both handlers call t
 // handlers/loans.rs
 pub fn create(jar: CookieJar, auth: Auth<Member>, mut conn: DbConn, JsonOrForm(form): JsonOrForm<LoanForm>) -> Result<Response, AppError> {
     let book = books::table.find(form.book_id).first::<Book>(&mut *conn)?;
+    auth.permit(&book)?;
     services::create_loan(&mut conn, &auth, &book)?;
     Ok(redirect_with_flash(jar, "/loans", "Enjoy the book."))
 }
 
 // handlers/api/loans.rs
-pub fn create(Extension(member): Extension<Member>, mut conn: DbConn, JsonOrForm(input): JsonOrForm<LoanInput>) -> Result<impl IntoResponse, AppError> {
+pub fn create(auth: Auth<Member>, mut conn: DbConn, JsonOrForm(input): JsonOrForm<LoanInput>) -> Result<impl IntoResponse, AppError> {
     let book = books::table.find(input.book_id).first::<Book>(&mut *conn)?;
-    let loan = services::create_loan(&mut conn, &member, &book)?;
+    auth.permit(&book)?;
+    let loan = services::create_loan(&mut conn, &auth, &book)?;
     Ok(Json(json!({ "id": loan.id })))
 }
 ```
 
-The rules then can't drift apart: a loan made through the API is checked exactly like one made on the page.
+The rules then can't drift apart: a loan made through the API is checked exactly like one made on the page. Each handler still checks its permission itself, as every handler does; `&mut conn` and `&auth` pass a `DbConn` and an `Auth<Member>` where the service asks for a `&mut PgConnection` and a `&Member`.
 
 A service that receives input from callers without `JsonOrForm`, like a CSV import, validates the input itself, with the same `garde` rules:
 

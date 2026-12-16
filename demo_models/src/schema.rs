@@ -24,24 +24,13 @@ diesel::table! {
 diesel::table! {
     use diesel::sql_types::*;
 
-    sessions (id) {
-        id -> Int8,
-        authable_id -> Int8,
-        authable_type -> Text,
-        token -> Text,
-        created_at -> Timestamptz,
-    }
-}
-
-diesel::table! {
-    use diesel::sql_types::*;
-
     users (id) {
         id -> Int8,
         username -> Text,
         password_hash -> Text,
         created_at -> Timestamptz,
+        session_epoch -> Int8,
     }
 }
 
-diesel::allow_tables_to_appear_in_same_query!(items, schema_migrations, sessions, users,);
+diesel::allow_tables_to_appear_in_same_query!(items, schema_migrations, users,);

@@ -82,7 +82,7 @@ WARNING: Never edit `schema.sql` or `schema.rs` by hand. Both are generated, and
 
 ## The Test Database Looks After Itself
 
-You never migrate the test database. At the start of every test run, Websnob drops it and rebuilds it from `schema.sql`. As soon as `dbmate up` has updated `schema.sql`, your tests use the new schema.
+You never migrate the test database. Every test run rebuilds it from `schema.sql`, once, before the first test: Websnob drops its `public` schema, with every table in it, and loads `schema.sql` in one batch. As soon as `dbmate up` has updated `schema.sql`, your tests use the new schema.
 
 This is also why `schema.sql` must be committed with each migration: it, not the migrations, is what tests and fresh databases are built from.
 
@@ -118,12 +118,16 @@ Keep a migration like this to a single statement: without a transaction, a failu
 `websnob migrations` lists the migrations that have run:
 
 ```bash
-$ websnob migrations --env local
-20261211093000  create_books
-20261212140000  add_author_to_books
+$ websnob migrations --env dev
+20261211000001  create users
+20261211000002  create sessions
+20261211000003  create items
+20261216000001  replace sessions with session epoch
+20261211093000  create books
+20261212140000  add author to books
 ```
 
-`--env local` is your development database, the one `websnob secrets exec dev` points at. `--env staging` and `--env prod` check that server's database over SSH. Without `--env`, the command asks which one you mean; the same goes for `dump` and `restore`.
+`--env dev` is your development database, `blog_dev`, the one `websnob secrets exec dev` points at. `--env staging` and `--env prod` check that server's database over SSH. Without `--env`, the command asks which one you mean; the same goes for `dump` and `restore`.
 
 ## Starting Over
 
@@ -141,19 +145,19 @@ $ websnob seed
 `websnob dump` saves a database to a file in `/tmp`:
 
 ```bash
-$ websnob dump --env local     # your development database
+$ websnob dump --env dev     # your development database
 $ websnob dump --env prod      # production, over SSH
 ```
 
 `websnob restore` loads a dump into a database, replacing what's there:
 
 ```bash
-$ websnob restore --env local /tmp/blog_prod_2026-12-11T09:30:00.pgdump
+$ websnob restore --env dev /tmp/blog_prod_2026-12-11T09:30:00.pgdump
 ```
 
 Restoring a copy of production into your development database is the quickest way to reproduce a bug with real data. Restoring into production asks you to type a confirmation first.
 
-`dump --schema-only` writes the schema in the same format as `schema.sql`. Compare the two to check that a database matches your migrations:
+`dump --schema-only` writes the schema in the same format as `schema.sql`, down to the list of migrations that have run. Compare the two to check that a database matches your migrations:
 
 ```bash
 $ websnob dump --env prod --schema-only

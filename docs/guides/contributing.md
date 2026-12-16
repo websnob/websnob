@@ -25,9 +25,12 @@ Report bugs and suggest changes on [GitHub]({{ site.github_url }}). A bug report
 | Crate | What it is |
 |---|---|
 | `websnob` | The framework: database, routing, middleware, templates, testing |
-| `websnob_macros` | Its procedural macros, like `#[websnob::permit]` |
 | `pagesnob` | The simulated browser used by tests |
 | `websnob_cli` | The `websnob` command, and the secrets library |
+| `websnob_build` | Dependency-free helpers for an app's `build.rs`, like `websnob_build::git_hash()` |
+| `demo`, `demo_models` | The template app that `websnob new` copies, renaming `demo` to the new app's name |
+
+The framework crates are open source, so keep them free of any app's names and vocabulary: use `myapp`, users and items in examples. The demo has no other word containing "demo", or the renaming would change it too.
 
 Apps in the same workspace use the framework through a path dependency, so a change to Websnob is tried in a real app straight away.
 
@@ -45,6 +48,8 @@ Then run the framework's own tests, then the apps' tests:
 $ cargo test -p websnob -p pagesnob -p websnob_cli
 $ cargo test --workspace
 ```
+
+The `websnob_cli` tests include one that runs `websnob new` and then the new app's tests, so a change to the demo, or to Websnob's API, that would break a new app fails there. Its first run takes a few minutes.
 
 When you change how forms are read, run the suite with both encodings; see [Flaky Tests and Encodings]({{ '/guides/flaky-tests.html' | relative_url }}).
 

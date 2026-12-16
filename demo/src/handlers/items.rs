@@ -11,8 +11,7 @@ use websnob::axum_extra::extract::cookie::CookieJar;
 
 use crate::OrderWith;
 use crate::app_error::AppError;
-use crate::models::{Item, ItemForm, UpdateItemForm, User};
-use crate::permissions::{Permit, Permitted};
+use crate::models::{Item, ItemForm, NewItem, UpdateItemForm, User};
 use crate::schema::items as items_table;
 use crate::schema::items::dsl::{items, name};
 use crate::templates::Templates;
@@ -42,8 +41,9 @@ pub fn create(
     mut conn: DbConn,
     JsonOrForm(form): JsonOrForm<ItemForm>,
 ) -> Result<Response, AppError> {
-    Permit::new_item(&auth).check("write")?;
-    diesel::insert_into(items).values(&form.into_new()).get_result::<Item>(&mut *conn)?;
+    let new_item = form.into_new();
+    auth.permit(&new_item)?;
+    diesel::insert_into(items).values(&new_item).get_result::<Item>(&mut *conn)?;
     Ok(redirect_with_flash(jar, "/items", "Item created."))
 }
 
@@ -55,15 +55,17 @@ pub fn index(
 ) -> Result<impl IntoResponse, AppError> {
     let filter = name.ilike(format!("%{}%", params.search));
 
-    let total: i64 = Permitted::items(&auth).filter(filter.clone()).select(count_star()).first(&mut *conn)?;
+    let total: i64 = items.filter(filter.clone()).select(count_star()).first(&mut *conn)?;
     let pagination = Pagination::new(params.page, total, 10);
 
-    let result = Permitted::items(&auth)
+    let result = items
+        .into_boxed()
         .filter(filter)
         .offset(pagination.offset())
         .order_with(&params.sort, params.desc)
         .limit(pagination.per_page)
         .load::<Item>(&mut *conn)?;
+    auth.permits(&result)?;
 
     Ok(templates.html(
         "items/index.html",
@@ -77,9 +79,9 @@ pub fn index(
     ))
 }
 
-pub fn new(auth: Auth<User>, templates: Templates) -> impl IntoResponse {
-    Permit::new_item(&auth).checked();
-    templates.html("items/new.html", &())
+pub fn new(auth: Auth<User>, templates: Templates) -> Result<impl IntoResponse, AppError> {
+    auth.permit(&NewItem::default())?;
+    Ok(templates.html("items/new.html", &()))
 }
 
 pub fn edit(
@@ -89,13 +91,13 @@ pub fn edit(
     mut conn: DbConn,
 ) -> Result<impl IntoResponse, AppError> {
     let item = items.find(item_id).first::<Item>(&mut *conn)?;
-    Permit::item(&item, &auth).check("write")?;
+    auth.permit(&item)?;
     Ok(templates.html("items/edit.html", json!({ "item": item })))
 }
 
 pub fn show(Path(item_id): Path<i64>, auth: Auth<User>, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
     let item = items.find(item_id).first::<Item>(&mut *conn)?;
-    Permit::item(&item, &auth).check("read")?;
+    auth.permit(&item)?;
     Ok(Json(item))
 }
 
@@ -107,8 +109,8 @@ pub fn update(
     JsonOrForm(form): JsonOrForm<UpdateItemForm>,
 ) -> Result<Response, AppError> {
     let item = items.find(item_id).first::<Item>(&mut *conn)?;
-    Permit::item(&item, &auth).check("write")?;
-    diesel::update(items.find(item_id)).set(&form.into_update()).get_result::<Item>(&mut *conn)?;
+    auth.permit(&item)?;
+    diesel::update(&item).set(&form.into_update()).get_result::<Item>(&mut *conn)?;
     Ok(redirect_with_flash(jar, "/items", format!("Item {} updated.", item_id)))
 }
 
@@ -119,8 +121,8 @@ pub fn destroy(
     mut conn: DbConn,
 ) -> Result<Response, AppError> {
     let item = items.find(item_id).first::<Item>(&mut *conn)?;
-    Permit::item(&item, &auth).check("write")?;
-    diesel::delete(items.find(item_id)).get_result::<Item>(&mut *conn)?;
+    auth.permit(&item)?;
+    diesel::delete(&item).get_result::<Item>(&mut *conn)?;
     Ok(redirect_with_flash(jar, "/items", format!("Item {} deleted.", item_id)))
 }
 
@@ -397,6 +399,13 @@ mod tests {
         assert!(app.has_text("Apple"));
         assert!(app.has_text("Apricot"));
         assert!(!app.has_text("Banana"));
+    }
+
+    #[tokio::test]
+    async fn test_index_empty() {
+        let mut app = TestApp::new().await;
+        app.login("user").get(&format!("/items?search=nothing+{}", rand::random::<u64>())).await;
+        assert_eq!(app.status(), 200);
     }
 
     #[tokio::test]

@@ -1,6 +1,6 @@
 [package]
 name = "pagesnob"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "A headless test browser for websnob apps: fill forms, click buttons, follow redirects and validate HTML without a real browser."
 license = "MIT OR Apache-2.0"

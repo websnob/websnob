@@ -611,15 +611,14 @@ fn encode_json_data(inputs: &[&Input], selects: &[&Select], button: Option<&Butt
         map.insert(name.to_string(), Value::String(value));
     }
 
-    // Detect checkbox groups: names that appear on multiple checkboxes with values
+    // Checkbox groups: names on several checkboxes with values, or on one whose value is not a yes (a group of one, like the only tag)
     let checkbox_group_names: std::collections::HashSet<&str> = {
         let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
         for input in inputs {
             if input.input_type.as_deref() == Some("checkbox") {
-                if let Some(n) = input.name.as_deref() {
-                    if input.value.is_some() {
-                        *counts.entry(n).or_default() += 1;
-                    }
+                if let (Some(n), Some(value)) = (input.name.as_deref(), input.value.as_deref()) {
+                    let is_yes = matches!(value, "true" | "on" | "1");
+                    *counts.entry(n).or_default() += if is_yes { 1 } else { 2 };
                 }
             }
         }
@@ -712,14 +711,14 @@ fn encode_json_data(inputs: &[&Input], selects: &[&Select], button: Option<&Butt
     nest_bracketed(map).to_string()
 }
 
-/// One segment of a bracketed form-field name (`incentives[0][week_days][]`).
+/// One segment of a bracketed form-field name (`variants[0][days][]`).
 enum PathToken {
     Key(String),
     Index(usize),
     Append,
 }
 
-/// Splits `incentives[0][week_days][]` into `[Key(incentives), Index(0), Key(week_days), Append]`.
+/// Splits `variants[0][days][]` into `[Key(variants), Index(0), Key(days), Append]`.
 fn parse_bracket_path(key: &str) -> Vec<PathToken> {
     let head_end = key.find('[').unwrap_or(key.len());
     let mut tokens = vec![PathToken::Key(key[..head_end].to_string())];
@@ -788,7 +787,7 @@ fn insert_at_path(target: &mut serde_json::Value, tokens: &[PathToken], value: s
     }
 }
 
-/// Expands flat bracketed keys (`incentives[0][name]`) into nested JSON objects/arrays, mirroring
+/// Expands flat bracketed keys (`variants[0][name]`) into nested JSON objects/arrays, mirroring
 /// how serde_qs parses the form-urlencoded body. Keys without brackets are copied through as-is.
 fn nest_bracketed(flat: serde_json::Map<String, serde_json::Value>) -> serde_json::Value {
     let mut root = serde_json::Value::Object(serde_json::Map::new());
@@ -861,7 +860,7 @@ mod tests {
     fn form_encoding_groups_checked_checkboxes_and_omits_unchecked() {
         set_encoding(Encoding::Form);
         let html = r#"
-            <form action="/rush-hours" method="POST">
+            <form action="/items" method="POST">
                 <input type="checkbox" name="days" value="monday" checked />
                 <input type="checkbox" name="days" value="tuesday" />
                 <input type="checkbox" name="days" value="friday" checked />
@@ -875,29 +874,45 @@ mod tests {
     }
 
     #[test]
-    fn json_encoding_nests_bracketed_fields() {
+    fn json_encoding_sends_a_group_of_one_checkbox_as_an_array() {
         set_encoding(Encoding::Json);
         let html = r#"
-            <form action="/schemes" method="POST">
-                <input name="name" value="Scheme A" />
-                <input name="incentives[0][name]" value="Inc" />
-                <input type="number" name="incentives[0][reward_amount_per_trip]" value="100" />
-                <input type="checkbox" name="incentives[0][reward_is_per_passenger]" value="true" checked />
-                <input type="checkbox" name="incentives[0][week_days][]" value="monday" checked />
-                <input type="checkbox" name="incentives[0][week_days][]" value="tuesday" />
-                <input type="checkbox" name="incentives[0][week_days][]" value="friday" checked />
+            <form action="/items" method="POST">
+                <input type="checkbox" name="tag_ids" value="7" checked />
+                <input type="checkbox" name="available" value="true" checked />
                 <button>Save</button>
             </form>
         "#;
         let req = parse(html).click_button("Save");
         let body: serde_json::Value = serde_json::from_str(req.body()).unwrap();
-        assert_eq!(body["name"], "Scheme A");
-        assert_eq!(body["incentives"][0]["name"], "Inc");
-        assert_eq!(body["incentives"][0]["reward_amount_per_trip"], 100);
-        assert_eq!(body["incentives"][0]["reward_is_per_passenger"], true);
+        assert_eq!(body["tag_ids"], serde_json::json!(["7"]));
+        assert_eq!(body["available"], true);
+    }
+
+    #[test]
+    fn json_encoding_nests_bracketed_fields() {
+        set_encoding(Encoding::Json);
+        let html = r#"
+            <form action="/items" method="POST">
+                <input name="name" value="Item A" />
+                <input name="variants[0][name]" value="Small" />
+                <input type="number" name="variants[0][price]" value="100" />
+                <input type="checkbox" name="variants[0][in_stock]" value="true" checked />
+                <input type="checkbox" name="variants[0][days][]" value="monday" checked />
+                <input type="checkbox" name="variants[0][days][]" value="tuesday" />
+                <input type="checkbox" name="variants[0][days][]" value="friday" checked />
+                <button>Save</button>
+            </form>
+        "#;
+        let req = parse(html).click_button("Save");
+        let body: serde_json::Value = serde_json::from_str(req.body()).unwrap();
+        assert_eq!(body["name"], "Item A");
+        assert_eq!(body["variants"][0]["name"], "Small");
+        assert_eq!(body["variants"][0]["price"], 100);
+        assert_eq!(body["variants"][0]["in_stock"], true);
         // Only checked boxes; a checkbox group nests as an array.
         assert_eq!(
-            body["incentives"][0]["week_days"],
+            body["variants"][0]["days"],
             serde_json::json!(["monday", "friday"])
         );
     }
@@ -982,8 +997,8 @@ mod tests {
     #[test]
     fn click_button_includes_own_name_and_value() {
         let html = r#"
-            <form action="/schemes" method="POST">
-                <input name="name" value="Scheme A" />
+            <form action="/items" method="POST">
+                <input name="name" value="Item A" />
                 <button>Save Draft</button>
                 <button name="publish" value="true">Publish</button>
             </form>
@@ -992,12 +1007,12 @@ mod tests {
 
         let save_req = page.click_button("Save Draft");
         let save_body: serde_json::Value = serde_json::from_str(save_req.body()).unwrap();
-        assert_eq!(save_body["name"], "Scheme A");
+        assert_eq!(save_body["name"], "Item A");
         assert!(save_body.get("publish").is_none());
 
         let publish_req = page.click_button("Publish");
         let publish_body: serde_json::Value = serde_json::from_str(publish_req.body()).unwrap();
-        assert_eq!(publish_body["name"], "Scheme A");
+        assert_eq!(publish_body["name"], "Item A");
         assert_eq!(publish_body["publish"], "true");
     }
 
@@ -1106,8 +1121,8 @@ mod tests {
 
     #[test]
     fn click_link_unescapes_href() {
-        let html = parse(r#"<a href="&#x2F;trips?a=1&amp;page=2">Next</a>"#);
-        assert_eq!(html.click_link("Next").uri(), "/trips?a=1&page=2");
+        let html = parse(r#"<a href="&#x2F;items?a=1&amp;page=2">Next</a>"#);
+        assert_eq!(html.click_link("Next").uri(), "/items?a=1&page=2");
     }
 
     #[test]

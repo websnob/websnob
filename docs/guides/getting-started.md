@@ -49,7 +49,7 @@ Start the server:
 $ cargo run
 ```
 
-The first start creates the development database and loads the schema into it. Open http://localhost:3000 and you will see the welcome page. To have someone to sign in as, and a few items to look at, seed the database:
+The first start creates the development database, `blog_dev`, and loads the schema into it. Open http://localhost:3000 and you will see the welcome page. To have someone to sign in as, and a few items to look at, seed the database:
 
 ```bash
 $ websnob seed
@@ -95,7 +95,7 @@ $ websnob secrets exec dev -- dbmate up
 $ websnob secrets exec dev -- sh -c 'diesel print-schema --config-file blog_models/diesel.toml > blog_models/src/schema.rs'
 ```
 
-There's nothing to do for the test database: the tests rebuild it from `schema.sql` whenever it changes. See [Migrations]({{ '/guides/migrations.html' | relative_url }}).
+There's nothing to do for the test database: every test run rebuilds it from `schema.sql`, once, before the first test. See [Migrations]({{ '/guides/migrations.html' | relative_url }}).
 
 ## A Model
 
@@ -164,29 +164,17 @@ The unique constraint needs a message a user can read. Add it to `CONSTRAINTS` i
 
 ## Permissions
 
-The routes for signed-in users are behind the `ensure_permissions_checked` layer: a handler that answers without checking a permission gets a 403 instead, so a forgotten check fails its test rather than showing someone data they shouldn't see. The rules live in `blog/src/permissions.rs`. For now, every signed-in user may do anything with any book. Add these functions to the `impl` blocks already there, next to the items':
+The routes for signed-in users are behind the `ensure_permissions_checked` layer: a handler that answers without checking a permission gets a 403 instead, so a forgotten check fails its test rather than showing someone data they shouldn't see. The rules live in `blog_models/src/permissions.rs`, one arm per model. For now, every signed-in user may do anything with any book. Add two arms to the `permit_model!` block already there, next to the items':
 
 ```rust
-// in `impl Permit`
-pub fn book(_book: &Book, _auth: &User) -> Permissions {
-    Permissions::new().allow("read", true).allow("write", true)
-}
-
-pub fn new_book(_auth: &User) -> Permissions {
-    Permissions::new().allow("write", true)
-}
-
-// in `impl Permitted`
-pub fn books(_auth: &User) -> books::BoxedQuery<'static, Pg> {
-    books::table.into_boxed()
-}
+Book(_) => [All],
+NewBook(_) => [Create],
 ```
 
-And change the two imports at the top of the file to take in books too:
+And change the import at the top of the file to take in books too:
 
 ```rust
-use crate::models::{Book, Item, User};
-use crate::schema::{books, items};
+use crate::models::{Book, Item, NewBook, NewItem, User};
 ```
 
 See [Permissions]({{ '/guides/permissions.html' | relative_url }}).
@@ -207,19 +195,19 @@ use websnob::flash::redirect_with_flash;
 use websnob::json_or_form::JsonOrForm;
 
 use crate::app_error::AppError;
-use crate::models::{Book, BookForm, User};
-use crate::permissions::{Permit, Permitted};
+use crate::models::{Book, BookForm, NewBook, User};
 use crate::schema::books;
 use crate::templates::Templates;
 
 pub fn index(auth: Auth<User>, templates: Templates, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
-    let books = Permitted::books(&auth).order(books::title).load::<Book>(&mut *conn)?;
+    let books = books::table.order(books::title).load::<Book>(&mut *conn)?;
+    auth.permits(&books)?;
     Ok(templates.html("books/index.html", json!({ "books": books })))
 }
 
-pub fn new(auth: Auth<User>, templates: Templates) -> impl IntoResponse {
-    Permit::new_book(&auth).checked();
-    templates.html("books/new.html", &())
+pub fn new(auth: Auth<User>, templates: Templates) -> Result<impl IntoResponse, AppError> {
+    auth.permit(&NewBook { title: String::new() })?;
+    Ok(templates.html("books/new.html", &()))
 }
 
 pub fn create(
@@ -228,14 +216,15 @@ pub fn create(
     mut conn: DbConn,
     JsonOrForm(form): JsonOrForm<BookForm>,
 ) -> Result<Response, AppError> {
-    Permit::new_book(&auth).check("write")?;
-    form.into_new().create(&mut *conn)?;
+    let new_book = form.into_new();
+    auth.permit(&new_book)?;
+    new_book.create(&mut *conn)?;
     Ok(redirect_with_flash(jar, "/books", "Book created."))
 }
 
 pub fn edit(Path(id): Path<i64>, auth: Auth<User>, templates: Templates, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
     let book = books::table.find(id).first::<Book>(&mut *conn)?;
-    Permit::book(&book, &auth).check("write")?;
+    auth.permit(&book)?;
     Ok(templates.html("books/edit.html", json!({ "book": book })))
 }
 
@@ -247,14 +236,14 @@ pub fn update(
     JsonOrForm(form): JsonOrForm<BookForm>,
 ) -> Result<Response, AppError> {
     let book = books::table.find(id).first::<Book>(&mut *conn)?;
-    Permit::book(&book, &auth).check("write")?;
+    auth.permit(&book)?;
     diesel::update(books::table.find(id)).set(&form.into_new()).get_result::<Book>(&mut *conn)?;
     Ok(redirect_with_flash(jar, "/books", "Book updated."))
 }
 
 pub fn destroy(jar: CookieJar, Path(id): Path<i64>, auth: Auth<User>, mut conn: DbConn) -> Result<Response, AppError> {
     let book = books::table.find(id).first::<Book>(&mut *conn)?;
-    Permit::book(&book, &auth).check("write")?;
+    auth.permit(&book)?;
     diesel::delete(books::table.find(id)).get_result::<Book>(&mut *conn)?;
     Ok(redirect_with_flash(jar, "/books", "Book deleted."))
 }
@@ -293,6 +282,7 @@ Add `blog/views/books/index.html`:
 {% raw %}{% extends "base.html" %}
 
 {% block title %}Books - {{ app_name }}{% endblock %}
+{% block nav %}{% set_global active_nav = "books" %}{% endblock %}
 
 {% block content %}
   <div class="flex justify-between items-center mb-4">
@@ -322,6 +312,7 @@ And `blog/views/books/new.html`:
 {% raw %}{% extends "base.html" %}
 
 {% block title %}New Book - {{ app_name }}{% endblock %}
+{% block nav %}{% set_global active_nav = "books" %}{% endblock %}
 
 {% block content %}
   <h1 class="text-2xl font-bold mb-4">New Book</h1>
@@ -341,6 +332,7 @@ And `blog/views/books/edit.html`, the same form for an existing book:
 {% raw %}{% extends "base.html" %}
 
 {% block title %}Edit Book - {{ app_name }}{% endblock %}
+{% block nav %}{% set_global active_nav = "books" %}{% endblock %}
 
 {% block content %}
   <h1 class="text-2xl font-bold mb-4">Edit Book</h1>
@@ -356,10 +348,10 @@ And `blog/views/books/edit.html`, the same form for an existing book:
 
 The classes come from Tailwind CSS and DaisyUI, which ship with the app, so there's nothing to build. Each form has a hidden `title-error` span: when the server answers with a 422, Websnob's JavaScript puts the message there and shows it. The items' templates in `blog/views/items/` add search, sorting and pagination. See [Templates and Layouts]({{ '/guides/templates.html' | relative_url }}) and [Forms]({{ '/guides/forms.html' | relative_url }}).
 
-To find the page, add a link to the navigation bar in `blog/views/base.html`, next to the one to the items. It's inside `{% raw %}{% if current_user %}{% endraw %}`, so it shows only when you're signed in:
+To find the page, add a link to the navigation bar in `blog/views/base.html`, next to the one to the items. It's inside `{% raw %}{% if current_user %}{% endraw %}`, so it shows only when you're signed in, and it's highlighted on the pages that set `active_nav` to `"books"` in their `nav` block:
 
 ```html
-{% raw %}<li><a href="/books">Books</a></li>{% endraw %}
+{% raw %}<li><a href="/books"{% if active_nav is defined and active_nav == "books" %} class="menu-active"{% endif %}>Books</a></li>{% endraw %}
 ```
 
 Restart the server and open http://localhost:3000/books. Templates reload while you work, so from now on a change to a view shows up when you refresh.

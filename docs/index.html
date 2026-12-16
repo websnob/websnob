@@ -107,10 +107,13 @@ Router::new().resources(<span class="s">"/books"</span>, |r| {
 <span class="c">// handlers/books.rs</span>
 <span class="k">pub fn</span> create(
     jar: CookieJar,
+    auth: Auth&lt;User&gt;,
     <span class="k">mut</span> conn: DbConn,
     JsonOrForm(form): JsonOrForm&lt;BookForm&gt;,
 ) -&gt; Result&lt;Response, AppError&gt; {
-    form.into_new().create(&amp;<span class="k">mut</span> *conn)?;
+    <span class="k">let</span> new_book = form.into_new(auth.id);
+    auth.permit(&amp;new_book)?;
+    new_book.create(&amp;<span class="k">mut</span> *conn)?;
     Ok(redirect_with_flash(jar, <span class="s">"/books"</span>, <span class="s">"Book created."</span>))
 }</pre>
         <div>
@@ -158,7 +161,11 @@ Router::new().resources(<span class="s">"/books"</span>, |r| {
         <div class="features">
           <div class="feature">
             <h3>Permission checks enforced</h3>
-            <p>A handler that doesn't check permissions has its response replaced with a 403. A forgotten check is a failing test, not a security hole.</p>
+            <p>Who may do what lives in one <code>permit_model!</code> block. A handler that doesn't check it has its response replaced with a 403, so a forgotten check is a failing test, not a security hole.</p>
+          </div>
+          <div class="feature">
+            <h3>Revocable cookie sessions</h3>
+            <p>Sessions are encrypted cookies, with no sessions table. Signing out moves the account's session epoch on, which ends every copy of the cookie at once.</p>
           </div>
           <div class="feature">
             <h3>Secure by default</h3>

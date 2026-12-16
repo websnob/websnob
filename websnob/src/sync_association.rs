@@ -7,25 +7,25 @@
 ///
 /// # Arguments
 /// - `$fn_name` — the name of the generated function
-/// - `$table` — the child table (e.g., `incentive_operator_connections`)
-/// - `$parent_col` — the FK column pointing to the parent (e.g., `incentive_id`)
-/// - `$ident_col` — the column used to identify/diff children (e.g., `operator_id`)
-/// - `$insertable` — the Insertable struct type (e.g., `NewIncentiveOperatorConnection`)
+/// - `$table` — the child table (e.g., `item_tags`)
+/// - `$parent_col` — the FK column pointing to the parent (e.g., `item_id`)
+/// - `$ident_col` — the column used to identify/diff children (e.g., `tag_id`)
+/// - `$insertable` — the Insertable struct type (e.g., `NewItemTag`)
 ///
 /// # Example
 /// ```ignore
 /// websnob::impl_sync_associations!(
-///     sync_operator_connections,
-///     incentive_operator_connections,
-///     incentive_id,
-///     operator_id,
-///     NewIncentiveOperatorConnection
+///     sync_item_tags,
+///     item_tags,
+///     item_id,
+///     tag_id,
+///     NewItemTag
 /// );
 ///
 /// // In a handler:
-/// sync_operator_connections(
-///     incentive.id,
-///     &new_connections,
+/// sync_item_tags(
+///     item.id,
+///     &new_item_tags,
 ///     &mut *conn,
 /// )?;
 /// ```

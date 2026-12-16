@@ -124,6 +124,8 @@ The book form shows a checkbox for each tag, all with the same name:
 {% endfor %}{% endraw %}
 ```
 
+The handlers pass the template `tags`, and `book_tag_ids`, the ids of the book's tags: an empty list on the new page, since Tera refuses a test on a variable that isn't there.
+
 The form's struct receives the ticked values as strings. `default` makes the list empty when nothing is ticked:
 
 ```rust
@@ -147,6 +149,8 @@ websnob::impl_sync_associations!(
 Call it in the same transaction that saves the book, so a failure leaves neither half saved:
 
 ```rust
+let tag_ids = form.tag_ids.clone();
+let new_book = form.into_new();
 conn.transaction(|conn| {
     let book = new_book.create(conn)?;
     let tags: Vec<NewBookTag> = tag_ids
@@ -159,7 +163,7 @@ conn.transaction(|conn| {
 })?;
 ```
 
-The update handler calls the same function with the edited list.
+`into_new` takes the form by value, which is why the ids are read first. The update handler calls the same function with the edited list.
 
 ## Deleting
 

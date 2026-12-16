@@ -97,7 +97,7 @@ impl From<Duration> for Period {
 pub fn every<F>(
     period: impl Into<Period>,
     offset: Duration,
-    database_url: &str,
+    connection_string: &str,
     job: F,
 ) -> tokio::task::JoinHandle<()>
 where
@@ -107,7 +107,7 @@ where
     validate(period, offset);
     let name = std::any::type_name::<F>();
     let schedule = job_schedule(period);
-    let url = database_url.to_string();
+    let url = connection_string.to_string();
     let job = Arc::new(job);
     tracing::info!(job = name, ?period, ?offset, "scheduled");
 
@@ -135,13 +135,13 @@ where
 /// same advisory lock as its scheduled runs: so it never overlaps one, and is skipped if one is in
 /// progress. Returns whether the job ran and finished (see [`run_locked`]); a failed connection is
 /// logged and counts as not finished.
-pub fn run_now<F>(database_url: &str, job: F) -> bool
+pub fn run_now<F>(connection_string: &str, job: F) -> bool
 where
     F: FnOnce(&mut PgConnection),
 {
     let name = std::any::type_name::<F>();
     let mut finished = false;
-    with_connection(name, database_url, |conn| {
+    with_connection(name, connection_string, |conn| {
         finished = run_locked(name, None, conn, job)
     });
     finished
@@ -151,11 +151,11 @@ where
 /// [`every`], for work that has to outlive the request that starts it. It runs and reports like a
 /// scheduled run (monitored as a job in the current request's trace; panics caught and logged)
 /// but takes no advisory lock and has no schedule to be checked against.
-pub fn run_once<F>(name: &str, database_url: &str, job: F)
+pub fn run_once<F>(name: &str, connection_string: &str, job: F)
 where
     F: FnOnce(&mut PgConnection) + Send + 'static,
 {
-    let (name, url) = (name.to_string(), database_url.to_string());
+    let (name, url) = (name.to_string(), connection_string.to_string());
     let context = monitoring_backend::current_context();
     std::thread::spawn(move || {
         monitoring_backend::run_in_context(context, || {
@@ -548,9 +548,9 @@ mod tests {
 
     fn test_url() -> String {
         crate::secrets::set_env(crate::secrets::Env::Test);
-        let url = crate::secrets::get("DATABASE_URL");
-        crate::db::find_or_create_database(&url);
-        url
+        let database = crate::db::database();
+        crate::db::find_or_create_database(&database);
+        database.connection_string()
     }
 
     /// `run_locked` only takes advisory locks, so a plain connection to the test database will do.

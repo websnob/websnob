@@ -48,8 +48,15 @@ While a submission is in flight the form is disabled, so a double click can't su
 The handler receives the form through `JsonOrForm`. It accepts a form-encoded body or a JSON one, so the same handler serves your forms and any API client:
 
 ```rust
-pub fn create(jar: CookieJar, mut conn: DbConn, JsonOrForm(form): JsonOrForm<BookForm>) -> Result<Response, AppError> {
-    form.into_new().create(&mut *conn)?;
+pub fn create(
+    jar: CookieJar,
+    auth: Auth<User>,
+    mut conn: DbConn,
+    JsonOrForm(form): JsonOrForm<BookForm>,
+) -> Result<Response, AppError> {
+    let new_book = form.into_new();
+    auth.permit(&new_book)?;
+    new_book.create(&mut *conn)?;
     Ok(redirect_with_flash(jar, "/books", "Book created."))
 }
 ```
@@ -99,6 +106,8 @@ let closes_at = form.closes_on.start_of_day_in(tz).end_of_day().with_timezone(&U
 
 Use these helpers rather than adding hours to midnight yourself: on days the clocks change, a day is 23 or 25 hours long, and in some time zones midnight doesn't exist.
 
+A date input left empty sends `""`, which isn't a date, so an optional date needs the helper below.
+
 ### Optional Values
 
 A select with an empty "None" option sends `""` when nothing is chosen. `empty_string_as_none` turns that into `None`:
@@ -107,6 +116,8 @@ A select with an empty "None" option sends `""` when nothing is chosen. `empty_s
 #[serde(default, deserialize_with = "websnob::deserialize::empty_string_as_none")]
 pub author_id: Option<i64>,
 ```
+
+It works for any type that parses from text, like an optional `NaiveDate`. In an update form, where `None` means "leave the column alone", use `empty_or_null_as_none_nested` on an `Option<Option<T>>` instead: an empty value becomes `Some(None)`, which sets the column to `NULL`, so a user can clear what was there. See [Models and Diesel]({{ '/guides/models.html' | relative_url }}).
 
 ### Checkboxes
 
@@ -120,6 +131,8 @@ An unticked checkbox sends nothing at all. For a single yes-or-no checkbox, use 
 #[serde(default, deserialize_with = "websnob::deserialize::bool_from_checkbox")]
 pub available: bool,
 ```
+
+Because an unticked box sends nothing, an update form can't tell "unticked" from "not in the form". Give the checkbox's field a plain `bool` in the update form too, and always save it.
 
 For a group of checkboxes with the same name, receive a `Vec<String>`; see [Associations]({{ '/guides/associations.html' | relative_url }}).
 

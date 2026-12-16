@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use clap::{Parser, Subcommand};
+use websnob_cli::database::Database;
 use websnob_cli::project::Project;
 use websnob_cli::server::{APP_DIR, ServerEnv};
 use websnob_cli::{Env, Result, crypto, read_master_key};
@@ -40,7 +41,7 @@ enum Cmd {
 
     /// Dump the local dev database or a remote database to a local file
     Dump {
-        /// Environment (local, prod, or staging)
+        /// Environment (dev, prod, or staging)
         #[arg(long)]
         env: Option<String>,
 
@@ -75,16 +76,16 @@ enum Cmd {
 
     /// Show which migrations have been applied
     Migrations {
-        /// Environment (local, prod, or staging)
+        /// Environment (dev, prod, or staging)
         #[arg(long)]
         env: Option<String>,
     },
 
-    /// Open a psql session on a remote database
+    /// Open a psql session on the dev database or a remote database
     Psql {
-        /// Environment (prod or staging)
+        /// Environment (dev, prod, or staging)
         #[arg(long)]
-        env: Option<ServerEnv>,
+        env: Option<String>,
     },
 
     /// Copy a release binary to a remote server and run it in the app container
@@ -103,7 +104,7 @@ enum Cmd {
 
     /// Restore a local pg_dump file to the local dev database or a remote database
     Restore {
-        /// Environment (local, prod, or staging)
+        /// Environment (dev, prod, or staging)
         #[arg(long)]
         env: Option<String>,
 
@@ -347,7 +348,11 @@ fn print_env(opts: &SecretsOpts, environment: &str, export: bool) -> Result<()> 
 }
 
 fn exec(opts: &SecretsOpts, environment: &str, cmd: &[String]) -> Result<()> {
-    let settings = load_env(opts, environment)?;
+    let mut settings = load_env(opts, environment)?;
+    // dbmate and the diesel CLI only take a URL, so they get one built from the DATABASE_* settings.
+    if let Ok(database) = Database::from_settings(|key| settings.get(key).cloned()) {
+        settings.insert("DATABASE_URL".into(), database.url());
+    }
     let program = cmd.first().ok_or("exec needs a command")?;
 
     let status = Command::new(program)
@@ -363,7 +368,8 @@ fn get(opts: &SecretsOpts, environment: &str, key: &str) -> Result<()> {
     let settings = load_env(opts, environment)?;
     match settings.get(key) {
         Some(value) => {
-            print!("{value}");
+            // A newline, like any command that prints a line; `$(websnob secrets get …)` drops it.
+            println!("{value}");
             Ok(())
         }
         None => Err(format!("{key} is not set for the `{environment}` environment").into()),
@@ -519,10 +525,10 @@ fn load_settings(project: &Project, env: Env) -> Result<BTreeMap<String, String>
     websnob_cli::load_from(env, &project.secrets_file()?, &project.master_key_file()?)
 }
 
-fn database_url(project: &Project, env: Env) -> Result<String> {
-    load_settings(project, env)?
-        .remove("DATABASE_URL")
-        .ok_or_else(|| format!("DATABASE_URL is not set for the `{env}` environment").into())
+fn database(project: &Project, env: Env) -> Result<Database> {
+    let settings = load_settings(project, env)?;
+    Database::from_settings(|key| settings.get(key).cloned())
+        .map_err(|e| format!("{e} for the `{env}` environment").into())
 }
 
 fn step(label: &str) {
@@ -575,19 +581,19 @@ fn pick_server_env(project: &Project, env: Option<ServerEnv>) -> Result<ServerEn
     }
 }
 
-/// Like `pick_server_env`, but also offers `local`, returned as `None`.
-fn pick_env_or_local(project: &Project, env: Option<String>) -> Result<Option<ServerEnv>> {
+/// Like `pick_server_env`, but also offers `dev`, returned as `None`.
+fn pick_env_or_dev(project: &Project, env: Option<String>) -> Result<Option<ServerEnv>> {
     let choice = match env {
         Some(s) => s,
         None => {
-            let options = std::iter::once("local")
+            let options = std::iter::once("dev")
                 .chain(project.server_envs().iter().rev().map(|e| e.as_str()));
             inquire::Select::new("Environment:", options.collect())
                 .prompt()?
                 .to_string()
         }
     };
-    if choice == "local" {
+    if choice == "dev" {
         return Ok(None);
     }
     let env: ServerEnv = choice.parse()?;
@@ -647,7 +653,7 @@ fn deploy(project: &Project) -> Result<()> {
     let target = websnob_cli::server::resolve(project, env)?;
 
     if project.has_migrations()? {
-        let database_url = database_url(project, env.into())?;
+        let database = database(project, env.into())?;
         step("Copy migrations to server..");
         let migrations_src = format!("{}/", project.migrations_dir().display());
         run_cmd(target.rsync(&migrations_src, &format!("{app_dir}/migrations/")))?;
@@ -655,7 +661,7 @@ fn deploy(project: &Project) -> Result<()> {
         step("Migrate..");
         run_cmd(target.ssh_command(&format!(
             "DATABASE_URL={} dbmate --migrations-dir {app_dir}/migrations --no-dump-schema up",
-            shell_quote(&database_url),
+            shell_quote(&database.url()),
         )))?;
     } else {
         // Old migrations left on the server would make a later promote run them.
@@ -786,8 +792,8 @@ fn uncommitted_changes(dir: &Path) -> Result<Vec<String>> {
 }
 
 fn dump(project: &Project, env: Option<String>, schema_only: bool) -> Result<()> {
-    let env = pick_env_or_local(project, env)?;
-    let env_name = env.map_or("local", |e| e.as_str());
+    let env = pick_env_or_dev(project, env)?;
+    let env_name = env.map_or("dev", |e| e.as_str());
 
     let timestamp = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S");
     // Schema-only uses the same pg_dump flags as dbmate, so the file diffs cleanly with schema.sql.
@@ -806,19 +812,20 @@ fn dump(project: &Project, env: Option<String>, schema_only: bool) -> Result<()>
 
     let mut cmd = match env {
         None => {
-            let database_url = database_url(project, Env::Dev)?;
-            eprintln!("Dumping local database..");
+            let database = database(project, Env::Dev)?;
+            eprintln!("Dumping dev database..");
             let mut cmd = Command::new("pg_dump");
-            cmd.args(pg_dump_args.split(' ')).arg(&database_url);
+            cmd.args(pg_dump_args.split(' '))
+                .arg(format!("--dbname={}", database.connection_string()));
             cmd
         }
         Some(env) => {
             let target = websnob_cli::server::resolve(project, env)?;
-            let database_url = database_url(project, env.into())?;
+            let database = database(project, env.into())?;
             eprintln!("Dumping {env} database via {}..", target.destination());
             target.ssh_command(&format!(
-                "pg_dump {pg_dump_args} {}",
-                shell_quote(&database_url)
+                "pg_dump {pg_dump_args} --dbname={}",
+                shell_quote(&database.connection_string())
             ))
         }
     };
@@ -834,6 +841,12 @@ fn dump(project: &Project, env: Option<String>, schema_only: bool) -> Result<()>
     if !status.success() {
         let _ = std::fs::remove_file(&outfile);
         return Err(format!("pg_dump failed with {status}").into());
+    }
+
+    if schema_only {
+        let dump = std::fs::read_to_string(&outfile)?;
+        let versions = migration_versions(project, env)?;
+        std::fs::write(&outfile, as_dbmate_schema(&dump, &versions))?;
     }
 
     let size = std::fs::metadata(&outfile).map(|m| m.len()).unwrap_or(0);
@@ -894,7 +907,7 @@ fn restore(project: &Project, env: Option<String>, file: &PathBuf) -> Result<()>
         return Err(format!("file not found: {}", file.display()).into());
     }
 
-    let Some(env) = pick_env_or_local(project, env)? else {
+    let Some(env) = pick_env_or_dev(project, env)? else {
         return restore_local(project, file);
     };
 
@@ -913,7 +926,7 @@ fn restore(project: &Project, env: Option<String>, file: &PathBuf) -> Result<()>
     }
 
     let target = websnob_cli::server::resolve(project, env)?;
-    let database_url = database_url(project, env.into())?;
+    let database = database(project, env.into())?;
 
     let filename = file.file_name().ok_or("invalid dump file path")?;
     let remote_dump = format!("/tmp/{}", filename.to_string_lossy());
@@ -929,7 +942,7 @@ fn restore(project: &Project, env: Option<String>, file: &PathBuf) -> Result<()>
     eprintln!("Restoring into {env} database..");
     run_cmd(target.ssh_command(&format!(
         "pg_restore --clean --if-exists --no-owner --no-privileges --dbname={} {}; rm {}",
-        shell_quote(&database_url),
+        shell_quote(&database.connection_string()),
         shell_quote(&remote_dump),
         shell_quote(&remote_dump),
     )))?;
@@ -939,14 +952,11 @@ fn restore(project: &Project, env: Option<String>, file: &PathBuf) -> Result<()>
 }
 
 fn restore_local(project: &Project, file: &Path) -> Result<()> {
-    let database_url = local_database_url(project, "restore onto")?;
+    let database = local_database(project, "restore onto")?;
 
-    create_database_if_missing(&database_url)?;
+    create_database_if_missing(&database)?;
 
-    step(&format!(
-        "Restoring {} into local database..",
-        file.display()
-    ));
+    step(&format!("Restoring {} into dev database..", file.display()));
     run_cmd({
         let mut cmd = Command::new("pg_restore");
         cmd.args([
@@ -956,13 +966,13 @@ fn restore_local(project: &Project, file: &Path) -> Result<()> {
             "--no-privileges",
             "--jobs=4",
         ])
-        .arg(format!("--dbname={database_url}"))
+        .arg(format!("--dbname={}", database.connection_string()))
         .arg(file);
         cmd
     })
     .map_err(|e| format!("{e} — the restore may be incomplete, see the errors above"))?;
 
-    step("Done — local database restored.");
+    step("Done — dev database restored.");
     Ok(())
 }
 
@@ -978,7 +988,7 @@ fn promote(project: &Project) -> Result<()> {
     let infra_dir = project.infrastructure_dir();
     // Staging's migrations are what its binary was built against, so they decide, not this checkout's.
     if remote_has_migrations(&staging, app_dir)? {
-        let database_url = database_url(project, Env::Prod)?;
+        let database = database(project, Env::Prod)?;
 
         step("Copy migrations from staging to prod..");
         pipe_between(
@@ -991,7 +1001,7 @@ fn promote(project: &Project) -> Result<()> {
         step("Migrate..");
         run_cmd(prod.ssh_command(&format!(
             "DATABASE_URL={} dbmate --migrations-dir {app_dir}/migrations --no-dump-schema up",
-            shell_quote(&database_url),
+            shell_quote(&database.url()),
         )))?;
     } else {
         step("No migrations to run.");
@@ -1116,30 +1126,64 @@ fn logs(project: &Project, env: Option<ServerEnv>, n: u32) -> Result<()> {
     Ok(())
 }
 
-fn migrations(project: &Project, env: Option<String>) -> Result<()> {
-    let env = pick_env_or_local(project, env)?;
+/// A pg_dump schema in the form dbmate writes schema.sql: no header comment, a fixed restrict key, and the applied migrations at the end.
+fn as_dbmate_schema(dump: &str, versions: &[String]) -> String {
+    let mut lines: Vec<&str> = dump
+        .lines()
+        .skip_while(|line| line.is_empty() || line.starts_with("--"))
+        .map(|line| {
+            if line.starts_with("\\restrict ") {
+                "\\restrict dbmate"
+            } else if line.starts_with("\\unrestrict ") {
+                "\\unrestrict dbmate"
+            } else {
+                line
+            }
+        })
+        .collect();
+    while lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    let mut schema = lines.join("\n");
+    schema.push_str("\n\n\n--\n-- Dbmate schema migrations\n--\n\nINSERT INTO public.schema_migrations (version) VALUES\n");
+    let values: Vec<String> = versions.iter().map(|v| format!("    ('{v}')")).collect();
+    schema.push_str(&values.join(",\n"));
+    schema.push_str(";\n");
+    schema
+}
 
+fn migrations(project: &Project, env: Option<String>) -> Result<()> {
+    let env = pick_env_or_dev(project, env)?;
+    let versions = migration_versions(project, env)?;
+    let migration_names = load_migration_names(&project.migrations_dir())?;
+
+    for version in &versions {
+        let name = migration_names
+            .get(version.as_str())
+            .map(|s| s.as_str())
+            .unwrap_or("???");
+        println!("{version}  {name}");
+    }
+
+    Ok(())
+}
+
+/// The versions in `schema_migrations`, oldest first, of the dev database (`None`) or a server's.
+fn migration_versions(project: &Project, env: Option<ServerEnv>) -> Result<Vec<String>> {
     let query = "SELECT version FROM schema_migrations ORDER BY version";
 
     let versions: Vec<String> = match env {
-        None => psql_output(&database_url(project, Env::Dev)?, query)?
+        None => psql_output(&database(project, Env::Dev)?.connection_string(), query)?
             .lines()
             .filter(|l| !l.is_empty())
             .map(|l| l.to_string())
             .collect(),
         Some(env) => {
             let target = websnob_cli::server::resolve(project, env)?;
-            let db_host = websnob_cli::server::db_host(project, env)?;
-            let database_url = database_url(project, env.into())?;
-
-            let (pg_user, pg_password, pg_db) = parse_database_url(&database_url)?;
-
+            let database = database(project, env.into())?;
             let remote_cmd = format!(
-                "PGPASSWORD={} psql -h {} -U {} {} -t -A -c {}",
-                shell_quote(&pg_password),
-                db_host,
-                pg_user,
-                pg_db,
+                "psql -X -t -A -d {} -c {}",
+                shell_quote(&database.connection_string()),
                 shell_quote(query),
             );
 
@@ -1157,18 +1201,7 @@ fn migrations(project: &Project, env: Option<String>) -> Result<()> {
                 .collect()
         }
     };
-
-    let migration_names = load_migration_names(&project.migrations_dir())?;
-
-    for version in &versions {
-        let name = migration_names
-            .get(version.as_str())
-            .map(|s| s.as_str())
-            .unwrap_or("???");
-        println!("{version}  {name}");
-    }
-
-    Ok(())
+    Ok(versions)
 }
 
 fn load_migration_names(
@@ -1189,26 +1222,26 @@ fn load_migration_names(
     Ok(map)
 }
 
-/// The dev `DATABASE_URL`, refusing anything that does not point at this machine, since the
-/// callers drop or overwrite its data.
-fn local_database_url(project: &Project, action: &str) -> Result<String> {
-    let database_url = database_url(project, Env::Dev)?;
-    let host = database_host(&database_url)?;
-    if !matches!(
-        host.as_str(),
-        "" | "localhost" | "127.0.0.1" | "::1" | "[::1]"
-    ) {
-        return Err(format!("refusing to {action} a non-local database (host `{host}`)").into());
+/// The dev database, refusing one that is not on this machine, since the callers drop or overwrite its data.
+fn local_database(project: &Project, action: &str) -> Result<Database> {
+    let database = database(project, Env::Dev)?;
+    if !database.is_local() {
+        return Err(format!(
+            "refusing to {action} a non-local database (host `{}`)",
+            database.host
+        )
+        .into());
     }
-    Ok(database_url)
+    Ok(database)
 }
 
-fn create_database_if_missing(database_url: &str) -> Result<()> {
-    let (base_url, db_name, query) = split_database_url(database_url)?;
+fn create_database_if_missing(database: &Database) -> Result<()> {
+    let db_name = &database.name;
+    let postgres = database.named("postgres").connection_string();
 
     step(&format!("Create database {db_name} if missing.."));
     let exists = psql_output(
-        &format!("{base_url}/postgres{query}"),
+        &postgres,
         &format!(
             "SELECT 1 FROM pg_database WHERE datname = '{}'",
             db_name.replace('\'', "''")
@@ -1216,7 +1249,7 @@ fn create_database_if_missing(database_url: &str) -> Result<()> {
     )?;
     if exists.trim().is_empty() {
         psql_output(
-            &format!("{base_url}/postgres{query}"),
+            &postgres,
             &format!("CREATE DATABASE \"{}\"", db_name.replace('"', "\"\"")),
         )?;
     }
@@ -1224,7 +1257,7 @@ fn create_database_if_missing(database_url: &str) -> Result<()> {
 }
 
 fn reset(project: &Project) -> Result<()> {
-    let database_url = &local_database_url(project, "reset")?;
+    let database = local_database(project, "reset")?;
 
     let schema_path = project.schema_file();
     let schema = std::fs::read_to_string(&schema_path)
@@ -1238,12 +1271,22 @@ fn reset(project: &Project) -> Result<()> {
         .collect::<Vec<_>>()
         .join("\n");
 
-    create_database_if_missing(database_url)?;
+    create_database_if_missing(&database)?;
 
     step(&format!("Reset schema from {}..", schema_path.display()));
-    let sql = format!("DROP SCHEMA public CASCADE;\nCREATE SCHEMA public;\n{schema}");
+    // The same as websnob::db::RECREATE_PUBLIC_SCHEMA, so that dbmate's dump of the database doesn't change.
+    let sql = format!(
+        "DROP SCHEMA public CASCADE;\nCREATE SCHEMA public;\nALTER SCHEMA public OWNER TO pg_database_owner;\n\
+         GRANT USAGE ON SCHEMA public TO PUBLIC;\nCOMMENT ON SCHEMA public IS 'standard public schema';\n{schema}"
+    );
     let mut child = Command::new("psql")
-        .args(["-q", "-v", "ON_ERROR_STOP=1", "-d", database_url])
+        .args([
+            "-q",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-d",
+            &database.connection_string(),
+        ])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .spawn()
@@ -1268,7 +1311,7 @@ fn seed(project: &Project) -> Result<()> {
     run_cmd(cmd)
 }
 
-fn psql_output(database_url: &str, sql: &str) -> Result<String> {
+fn psql_output(connection_string: &str, sql: &str) -> Result<String> {
     let output = Command::new("psql")
         .args([
             "-X",
@@ -1277,7 +1320,7 @@ fn psql_output(database_url: &str, sql: &str) -> Result<String> {
             "-v",
             "ON_ERROR_STOP=1",
             "-d",
-            database_url,
+            connection_string,
             "-c",
             sql,
         ])
@@ -1293,51 +1336,16 @@ fn psql_output(database_url: &str, sql: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// Split `postgres://host/db?params` into (`postgres://host`, `db`, `?params`).
-fn split_database_url(url: &str) -> Result<(&str, &str, &str)> {
-    let (without_query, query) = match url.find('?') {
-        Some(i) => (&url[..i], &url[i..]),
-        None => (url, ""),
+fn psql(project: &Project, env: Option<String>) -> Result<()> {
+    let Some(env) = pick_env_or_dev(project, env)? else {
+        let mut cmd = Command::new("psql");
+        cmd.arg("-d")
+            .arg(database(project, Env::Dev)?.connection_string());
+        return run_cmd(cmd);
     };
-    let slash = without_query
-        .rfind('/')
-        .ok_or("DATABASE_URL missing database name")?;
-    let db_name = &without_query[slash + 1..];
-    if db_name.is_empty() || without_query[..slash].ends_with('/') {
-        return Err("DATABASE_URL missing database name".into());
-    }
-    Ok((&without_query[..slash], db_name, query))
-}
-
-fn database_host(url: &str) -> Result<String> {
-    let after_scheme = url
-        .strip_prefix("postgres://")
-        .or_else(|| url.strip_prefix("postgresql://"))
-        .ok_or("DATABASE_URL must start with postgres:// or postgresql://")?;
-    let authority = after_scheme.split(['/', '?']).next().unwrap_or("");
-    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    let host = match host_port.strip_prefix('[') {
-        Some(v6) => format!("[{}]", v6.split(']').next().unwrap_or("")),
-        None => host_port.split(':').next().unwrap_or("").to_string(),
-    };
-    Ok(host)
-}
-
-fn psql(project: &Project, env: Option<ServerEnv>) -> Result<()> {
-    let env = pick_server_env(project, env)?;
     let target = websnob_cli::server::resolve(project, env)?;
-    let db_host = websnob_cli::server::db_host(project, env)?;
-    let database_url = database_url(project, env.into())?;
-
-    let (pg_user, pg_password, pg_db) = parse_database_url(&database_url)?;
-
-    let remote_cmd = format!(
-        "PGPASSWORD={} psql -h {} -U {} {}",
-        shell_quote(&pg_password),
-        db_host,
-        pg_user,
-        pg_db,
-    );
+    let database = database(project, env.into())?;
+    let remote_cmd = format!("psql -d {}", shell_quote(&database.connection_string()));
 
     let status = Command::new("ssh")
         .arg("-t")
@@ -1352,34 +1360,24 @@ fn psql(project: &Project, env: Option<ServerEnv>) -> Result<()> {
     Ok(())
 }
 
-fn parse_database_url(url: &str) -> Result<(String, String, String)> {
-    // postgres://user:password@host/dbname?params
-    let after_scheme = url
-        .strip_prefix("postgres://")
-        .or_else(|| url.strip_prefix("postgresql://"))
-        .ok_or("DATABASE_URL must start with postgres:// or postgresql://")?;
-
-    let (userinfo, _rest) = after_scheme
-        .split_once('@')
-        .ok_or("DATABASE_URL missing @")?;
-    let (user, password) = userinfo
-        .split_once(':')
-        .ok_or("DATABASE_URL missing password")?;
-
-    let path = url.rfind('/').ok_or("DATABASE_URL missing database name")?;
-    let db_and_params = &url[path + 1..];
-    let db = db_and_params.split('?').next().unwrap();
-
-    Ok((user.to_string(), password.to_string(), db.to_string()))
-}
-
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::spawn_error;
+    use super::{as_dbmate_schema, spawn_error};
+
+    #[test]
+    fn schema_only_dump_reads_like_dbmates_schema_sql() {
+        let dump = "--\n-- PostgreSQL database dump\n--\n\n\\restrict abc\n\nCREATE TABLE t ();\n\n\\unrestrict abc\n\n";
+        let versions = vec!["1".to_string(), "2".to_string()];
+        assert_eq!(
+            as_dbmate_schema(dump, &versions),
+            "\\restrict dbmate\n\nCREATE TABLE t ();\n\n\\unrestrict dbmate\n\n\n--\n-- Dbmate schema migrations\n--\n\n\
+             INSERT INTO public.schema_migrations (version) VALUES\n    ('1'),\n    ('2');\n"
+        );
+    }
 
     #[test]
     fn spawn_error_explains_how_to_get_missing_postgres_tools() {
@@ -1411,9 +1409,7 @@ mod tests {
     use std::path::Path;
     use std::process::Command;
 
-    use super::{
-        database_host, parse_database_url, shell_quote, split_database_url, uncommitted_changes,
-    };
+    use super::{shell_quote, uncommitted_changes};
 
     fn git(dir: &Path, args: &[&str]) {
         let status = Command::new("git")
@@ -1508,55 +1504,6 @@ mod tests {
             super::prune_static_command("/opt/demo", "demo"),
             "find /opt/demo/static -mindepth 1 -maxdepth 1 ! -name demo ! -name websnob -exec rm -rf {} +"
         );
-    }
-
-    #[test]
-    fn splits_database_url() {
-        assert_eq!(
-            split_database_url("postgres://127.0.0.1/websnob_dev?sslmode=disable").unwrap(),
-            ("postgres://127.0.0.1", "websnob_dev", "?sslmode=disable")
-        );
-        assert_eq!(
-            split_database_url("postgres://u:p@host:5432/db").unwrap(),
-            ("postgres://u:p@host:5432", "db", "")
-        );
-        assert!(split_database_url("postgres://host").is_err());
-    }
-
-    #[test]
-    fn extracts_database_host() {
-        assert_eq!(
-            database_host("postgres://127.0.0.1/db?sslmode=disable").unwrap(),
-            "127.0.0.1"
-        );
-        assert_eq!(
-            database_host("postgres://u:p@localhost:5432/db").unwrap(),
-            "localhost"
-        );
-        assert_eq!(
-            database_host("postgres://u:p@db.example.com/db").unwrap(),
-            "db.example.com"
-        );
-        assert_eq!(database_host("postgres://[::1]:5432/db").unwrap(), "[::1]");
-        assert_eq!(database_host("postgres:///db").unwrap(), "");
-    }
-
-    #[test]
-    fn parses_database_url() {
-        let (user, pass, db) =
-            parse_database_url("postgres://admin:s3cret@db.example.com/mydb?sslmode=require")
-                .unwrap();
-        assert_eq!(user, "admin");
-        assert_eq!(pass, "s3cret");
-        assert_eq!(db, "mydb");
-    }
-
-    #[test]
-    fn parses_database_url_without_params() {
-        let (user, pass, db) = parse_database_url("postgresql://u:p@host/testdb").unwrap();
-        assert_eq!(user, "u");
-        assert_eq!(pass, "p");
-        assert_eq!(db, "testdb");
     }
 
     #[test]

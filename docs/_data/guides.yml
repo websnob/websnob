@@ -14,7 +14,7 @@
       description: "The ideas behind Websnob, and the trade-offs it makes on purpose."
     - title: Websnob Compared
       url: /guides/comparison.html
-      description: "How Websnob differs from Loco, Rwf and the Laravel for Rust framework."
+      description: "How Websnob differs from Laravel for Rust, Loco and Rwf."
 - section: Models
   guides:
     - title: Models and Diesel
@@ -105,7 +105,7 @@
       description: "Translate your application with TOML files."
 - section: Going to production
   guides:
-    - title: Secrets and Configuration
+    - title: Secrets and Settings
       url: /guides/secrets.html
       description: "Keep settings for each environment in an encrypted file in your repository."
     - title: Deploying

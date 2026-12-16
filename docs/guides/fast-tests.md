@@ -27,7 +27,7 @@ Websnob aims to keep that from happening. At 100,000 tests in under 20 seconds, 
 
 ## Where the Time Goes
 
-A Websnob app can run 100,000 integration tests in under 20 seconds on a laptop. The tests themselves aren't special: they load pages, submit forms and query a real PostgreSQL database. What's missing is the work around them.
+The tests themselves aren't special: they load pages, submit forms and query a real PostgreSQL database. What's missing is the work around them.
 
 In a typical web test suite, most of the time isn't spent testing. It goes on connecting to the database, cleaning tables between tests, starting a server, starting a browser, and waiting for pages to render in it. Websnob does each of these once, or not at all.
 
@@ -37,7 +37,7 @@ The test harness starts before the first test runs. It:
 
 1. rebuilds the test database from `schema.sql`, in one statement batch rather than by replaying every migration,
 2. opens 8 database connections,
-3. runs your test seed on each one, so each has its own user and session,
+3. runs your test seed on each one, so each has its own user,
 4. builds the router.
 
 It runs from a constructor when the test binary starts, so the setup isn't counted against whichever test happens to run first.
@@ -50,7 +50,7 @@ When a test borrows a connection, Websnob begins a transaction on it. When the t
 
 The handlers a test calls use the very same connection, inside the same transaction. A record the test creates is visible to the handler, and what the handler writes is visible to the test's assertions, without a commit. Work a handler would start in the background runs inline on that connection too, so its writes are rolled back with the rest.
 
-Tests connect to PostgreSQL over a Unix socket rather than TCP, which shaves a little off every query.
+A new app's test database is on `DATABASE_HOST = "127.0.0.1"`, over TCP, which works on every machine. A Unix socket shaves a little off every query: where PostgreSQL keeps its socket in `/tmp`, as Homebrew's does, set the `[test]` `DATABASE_HOST` to `"/tmp"`; on Ubuntu the folder is `/var/run/postgresql`. See [Secrets and Settings]({{ '/guides/secrets.html' | relative_url }}).
 
 ## No Server, No Browser
 

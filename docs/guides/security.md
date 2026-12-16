@@ -31,19 +31,19 @@ Every Websnob app is wrapped in the same middleware, set up by `websnob new`. Th
 
 **CORS.** Scripts on other sites can't read your responses.
 
-**A time limit.** A request is answered with a 408 after 30 seconds, and a query cancelled after 20, so a slow request can't hold a connection forever. Each timeout is reported as an error, grouped by route, so the slow endpoints show up in your monitoring. The limit is the same for every route: work that really takes longer, like a large export, runs with `run_in_background` while the page polls for the result. See [Scheduled Jobs]({{ '/guides/scheduled-jobs.html' | relative_url }}).
+**A time limit.** A request is answered with a 503 after 30 seconds (not a 408, which browsers may resend, running a write twice), and a query cancelled after 20, so a slow request can't hold a connection forever. Each timeout is reported as an error, grouped by route, so the slow endpoints show up in your monitoring. The limit is the same for every route: work that really takes longer, like a large export, runs with `run_in_background` while the page polls for the result. See [Scheduled Jobs]({{ '/guides/scheduled-jobs.html' | relative_url }}).
 
-HTTPS, the host check and secure cookies apply only to release builds, so development works on `http://localhost`. CORS is permissive in development for the same reason. Tests usually run debug builds, where these checks are skipped. To run the tests against them, with `cargo test --release`, give every test request the headers your proxy adds, with `default_headers` in `test_config.rs`:
+HTTPS, the host check and secure cookies apply only to release builds, so development works on `http://localhost`. CORS is permissive in development for the same reason. Tests usually run debug builds, where these checks are skipped. `cargo test --release` runs them against the checks: every test request carries the headers a proxy adds, `Host: localhost` and `X-Forwarded-Proto: https`, which pass when the `[test]` `DOMAIN` is `localhost`, as in a new app. For another domain, override `default_headers` in `test_config.rs`:
 
 ```rust
 fn default_headers() -> Vec<(&'static str, &'static str)> {
-    vec![("host", "localhost"), ("x-forwarded-proto", "https")]
+    vec![("host", "myapp.test"), ("x-forwarded-proto", "https")]
 }
 ```
 
 ## Sessions and Cookies
 
-Sessions are random 64-character tokens, stored in the database, so any session can be revoked at once. Cookies are `HttpOnly` and `SameSite=Lax`, and in release builds they're always `Secure`: if a handler sets a cookie without it, Websnob adds it, and logs a warning so you can fix the handler. See [Authentication]({{ '/guides/authentication.html' | relative_url }}).
+Sessions are encrypted, authenticated cookies under the `SESSION_KEY` setting, and the signed-in account is checked against its `session_epoch` on every request, so signing out revokes every copy at once. Cookies are `HttpOnly` and `SameSite=Lax`, and in release builds they're always `Secure`: if a handler sets a cookie without it, Websnob adds it, and logs a warning so you can fix the handler. See [Authentication]({{ '/guides/authentication.html' | relative_url }}).
 
 Passwords are hashed with bcrypt.
 
@@ -74,5 +74,5 @@ Passwords are hashed with bcrypt.
 * Keep `MASTER_KEY` out of the repository and out of chats.
 * Update dependencies: `cargo update`, then run the tests.
 * Limit sign-in attempts. Websnob doesn't throttle them, so put a rate limit on `POST /session`, in Caddy or in the app, before guessing passwords becomes cheap.
-* Delete expired sessions. A session stops working when `authenticate` says it has expired, but its row stays; delete old rows with a [scheduled job]({{ '/guides/scheduled-jobs.html' | relative_url }}).
-* Keep database dumps private. A dump holds password hashes and session tokens, and `websnob dump` writes it to `/tmp`, so on a shared machine run `chmod 600` on it, and delete it when you're done.
+* Keep `SESSION_KEY` secret and different per environment: anyone with it can sign in as anyone. Changing it signs everybody out.
+* Keep database dumps private. A dump holds password hashes, and `websnob dump` writes it to `/tmp`, so on a shared machine run `chmod 600` on it, and delete it when you're done.

@@ -1,25 +1,28 @@
 use axum::http::{Method, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::{middleware::Next, response::Response};
-use axum_extra::extract::cookie::CookieJar;
 
-use crate::auth::Authable;
+use crate::auth::SessionAuthable;
 use crate::db::DbConn;
 use crate::error::WebsnobError;
+use crate::session::Session;
 
 /// Lets only a signed-in `T` through. A signed-out page load is redirected to
 /// `T::SIGN_IN_PATH` with `?return_to=` the page; anything else, like a form submission or a
 /// request that asks for JSON, is answered with a 401.
-pub async fn authenticate_session<T: Authable>(
-    jar: CookieJar,
-    mut conn: DbConn,
+pub async fn authenticate_session<T: SessionAuthable>(
+    session: Session,
+    conn: DbConn,
     mut req: axum::extract::Request,
     next: Next,
 ) -> Result<Response, WebsnobError> {
-    let authable = jar
-        .get("session")
-        .ok_or(WebsnobError::Unauthorized)
-        .and_then(|cookie| T::authenticate(cookie.value(), &mut conn));
+    // Diesel blocks, so the lookup runs on the blocking pool, in the request's trace and at its time.
+    let (conn, authable) = crate::spawn_blocking::off_the_runtime(move || {
+        let mut conn = conn;
+        let authable = T::from_session(&session, &mut conn);
+        (conn, authable)
+    })
+    .await;
     let authable = match authable {
         Ok(authable) => authable,
         Err(WebsnobError::Unauthorized) if _is_page_load(&req) => {
@@ -70,26 +73,61 @@ mod tests {
     use diesel::prelude::*;
     use tower::ServiceExt;
 
-    use crate::auth::Authable;
+    use crate::auth::{Authable, SessionAuthable};
     use crate::db::{ConnSource, DbConn, build_pool};
     use crate::error::WebsnobError;
+    use crate::session::{SignIn, cookie_value};
 
-    #[derive(Clone)]
-    struct Anyone;
+    // An account type whose lookup answers `found`, without a table.
+    macro_rules! account {
+        ($name:ident, $found:expr $(, $sign_in_path:literal)?) => {
+            #[derive(Clone, diesel::QueryableByName)]
+            struct $name {
+                #[diesel(sql_type = diesel::sql_types::BigInt)]
+                id: i64,
+            }
 
-    impl Authable for Anyone {
-        const AUTHABLE_TYPE: &'static str = "Anyone";
+            impl Authable for $name {
+                const AUTHABLE_TYPE: &'static str = stringify!($name);
+                fn authable_id(&self) -> i64 {
+                    self.id
+                }
+            }
 
-        fn authenticate(_token: &str, conn: &mut PgConnection) -> Result<Self, WebsnobError> {
-            diesel::sql_query("SELECT 1")
-                .execute(conn)
-                .map_err(|e| WebsnobError::one(e.to_string()))?;
-            Ok(Anyone)
-        }
+            impl SessionAuthable for $name {
+                const TABLE: &'static str = "unused";
+                $(const SIGN_IN_PATH: &'static str = $sign_in_path;)?
+                fn session_epoch(&self) -> i64 {
+                    0
+                }
+                fn find_signed_in(_sign_in: &SignIn, conn: &mut PgConnection) -> Result<Self, WebsnobError> {
+                    let found: fn(&mut PgConnection) -> Result<(), WebsnobError> = $found;
+                    found(conn).map(|()| $name { id: 1 })
+                }
+            }
+        };
+    }
 
-        fn authable_id(&self) -> i64 {
-            1
-        }
+    account!(Anyone, |conn| diesel::sql_query("SELECT 1")
+        .execute(conn)
+        .map(|_| ())
+        .map_err(|e| WebsnobError::one(e.to_string())));
+    account!(Nobody, |_| Err(WebsnobError::Unauthorized));
+    // `Handle::block_on` panics on the async runtime's own threads, so this lookup passes only on the blocking pool.
+    account!(OffTheRuntime, |_| {
+        tokio::runtime::Handle::current().block_on(async {});
+        Ok(())
+    });
+    account!(
+        NobodyAdmin,
+        |_| Err(WebsnobError::Unauthorized),
+        "/admin-session/new"
+    );
+
+    // The cookie of a session signed in as a `T`.
+    fn signed_in_as<T: SessionAuthable>(account: T) -> String {
+        crate::secrets::set_env(crate::secrets::Env::Test);
+        format!("session={}", cookie_value(SignIn::of(&account)))
     }
 
     // How many times the pool handed this connection out again after creating it.
@@ -105,8 +143,9 @@ mod tests {
     #[test]
     fn test_the_handler_gets_the_connection_the_session_was_looked_up_on() {
         crate::secrets::set_env(crate::secrets::Env::Test);
-        let url = crate::secrets::get("DATABASE_URL");
-        crate::db::find_or_create_database(&url);
+        let database = crate::db::database();
+        crate::db::find_or_create_database(&database);
+        let url = database.connection_string();
         let source = ConnSource::Pool(build_pool(&url, 1, Duration::from_secs(1)));
         let router = Router::new()
             .route("/", crate::spawn_blocking::get(recycle_count))
@@ -114,9 +153,10 @@ mod tests {
                 source.clone(),
                 super::authenticate_session::<Anyone>,
             ))
+            .layer(middleware::from_fn(crate::session::session))
             .with_state(source);
         let request = Request::get("/")
-            .header("cookie", "session=token")
+            .header("cookie", signed_in_as(Anyone { id: 1 }))
             .body(Body::empty())
             .unwrap();
 
@@ -150,10 +190,11 @@ mod tests {
         assert_eq!(super::safe_return_to(None), None);
     }
 
-    fn _response_for<T: Authable>(request: Request<Body>) -> axum::response::Response {
+    fn _response_for<T: SessionAuthable>(request: Request<Body>) -> axum::response::Response {
         crate::secrets::set_env(crate::secrets::Env::Test);
-        let url = crate::secrets::get("DATABASE_URL");
-        crate::db::find_or_create_database(&url);
+        let database = crate::db::database();
+        crate::db::find_or_create_database(&database);
+        let url = database.connection_string();
         let source = ConnSource::Pool(build_pool(&url, 1, Duration::from_secs(1)));
         let router = Router::new()
             .route("/", crate::spawn_blocking::get(|| "secret"))
@@ -162,27 +203,13 @@ mod tests {
                 source.clone(),
                 super::authenticate_session::<T>,
             ))
+            .layer(middleware::from_fn(crate::session::session))
             .with_state(source);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()
             .unwrap();
         runtime.block_on(router.oneshot(request)).unwrap()
-    }
-
-    #[derive(Clone)]
-    struct Nobody;
-
-    impl Authable for Nobody {
-        const AUTHABLE_TYPE: &'static str = "Nobody";
-
-        fn authenticate(_token: &str, _conn: &mut PgConnection) -> Result<Self, WebsnobError> {
-            Err(WebsnobError::Unauthorized)
-        }
-
-        fn authable_id(&self) -> i64 {
-            1
-        }
     }
 
     #[test]
@@ -197,27 +224,22 @@ mod tests {
 
         let response = _response_for::<Nobody>(
             Request::get("/")
-                .header("cookie", "session=stale")
+                .header("cookie", signed_in_as(Nobody { id: 1 }))
                 .body(Body::empty())
                 .unwrap(),
         );
         assert_eq!(response.status(), 303);
     }
 
-    #[derive(Clone)]
-    struct NobodyAdmin;
-
-    impl Authable for NobodyAdmin {
-        const AUTHABLE_TYPE: &'static str = "NobodyAdmin";
-        const SIGN_IN_PATH: &'static str = "/admin-session/new";
-
-        fn authenticate(_token: &str, _conn: &mut PgConnection) -> Result<Self, WebsnobError> {
-            Err(WebsnobError::Unauthorized)
-        }
-
-        fn authable_id(&self) -> i64 {
-            1
-        }
+    #[test]
+    fn test_the_lookup_runs_off_the_async_runtime() {
+        let response = _response_for::<OffTheRuntime>(
+            Request::get("/")
+                .header("cookie", signed_in_as(OffTheRuntime { id: 1 }))
+                .body(Body::empty())
+                .unwrap(),
+        );
+        assert_eq!(response.status(), 200);
     }
 
     #[test]

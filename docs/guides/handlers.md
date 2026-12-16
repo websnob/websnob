@@ -28,11 +28,12 @@ pub fn show(
     mut conn: DbConn,
 ) -> Result<impl IntoResponse, AppError> {
     let book = books::table.find(id).first::<Book>(&mut *conn)?;
+    auth.permit(&book)?;
     Ok(templates.html("books/show.html", json!({ "book": book })))
 }
 ```
 
-Each resource has one file, like `blog/src/handlers/books.rs`, with a function per action, named after the action.
+Every handler behind the login checks a permission before it answers; see [Permissions]({{ '/guides/permissions.html' | relative_url }}). Each resource has one file, like `blog/src/handlers/books.rs`, with a function per action, named after the action.
 
 ## Synchronous on a Thread Pool
 
@@ -51,7 +52,8 @@ Each argument is an extractor, which takes something from the request:
 | `JsonOrForm(form): JsonOrForm<BookForm>` | The body, deserialized and validated; see [Forms]({{ '/guides/forms.html' | relative_url }}) |
 | `mut conn: DbConn` | A database connection from the pool |
 | `templates: Templates` | Renders templates |
-| `jar: CookieJar` | The cookies, for flash messages and sessions |
+| `jar: CookieJar` | The cookies, for flash messages |
+| `session: Session` | The session: signing in and out, and values kept between requests |
 | `auth: Auth<User>` | The signed-in user; see [Authentication]({{ '/guides/authentication.html' | relative_url }}) |
 
 `JsonOrForm` reads the request body, so it must be the last argument. If an extractor fails, the handler doesn't run: a body that doesn't validate answers with a 422, and a request without a signed-in user is sent to sign in, or gets a 401 if it isn't a page load. See [Authentication]({{ '/guides/authentication.html' | relative_url }}).
@@ -114,7 +116,7 @@ A handler reads the request, calls what does the work, and answers. When it grow
 
 ## Time Limits
 
-A request that takes longer than 30 seconds is answered with a 408, and reported. A single query is cancelled after 20 seconds, so a slow query fails before its request does and frees its connection. And a request that waits more than 8 seconds for a free database connection fails, rather than queueing until it times out.
+A request that takes longer than 30 seconds is answered with a 503 and the error page, and reported. A single query is cancelled after 20 seconds, so a slow query fails before its request does and frees its connection. And a request that waits more than 8 seconds for a free database connection fails, rather than queueing until it times out.
 
 Work that takes longer, like a large export, doesn't belong in a request. Start it from the request and let the page poll for the result (see `data-poll` in [Frontend Without a Framework]({{ '/guides/frontend.html' | relative_url }})), or run it as a [scheduled job]({{ '/guides/scheduled-jobs.html' | relative_url }}). See [Exports and Downloads]({{ '/guides/exports.html' | relative_url }}).
 

@@ -53,7 +53,13 @@ document.addEventListener('click', async (event) => {
   loadingBar.start();
   try {
     const response = await fetch(link.href);
-    await swapPage(response);
+    if (!_isHtml(response)) {
+      // JSON, a file, ...: the browser shows it as it would without websnob.js; a download leaves the page, so the bar stops.
+      loadingBar.stop();
+      window.location.href = link.href;
+      return;
+    }
+    await swapPage(response, 'GET');
   } catch (err) {
     console.error('Navigation failed, falling back to standard load', err);
     window.location.href = link.href;
@@ -98,7 +104,7 @@ document.addEventListener('submit', async (event) => {
   try {
     const response = await fetch(url, options);
     if (response.ok) {
-      await swapPage(response);
+      await swapPage(response, method);
     } else {
       clearErrors();
       displayErrors(await errorsOf(response));
@@ -144,14 +150,39 @@ async function putFileTexts(form, payload) {
 
 // Support Back/forward after history.pushState
 window.addEventListener('popstate', async () => {
-  const response = await fetch(window.location.href);
-  await swapPage(response);
+  try {
+    const response = await fetch(window.location.href);
+    if (!_isHtml(response)) throw new Error(`not a page: ${response.headers.get('content-type')}`);
+    await swapPage(response, 'GET');
+  } catch (err) {
+    console.error('Back/forward failed, falling back to standard load', err);
+    window.location.reload();
+  }
 });
 
-async function swapPage(response) {
+function _isHtml(response) {
+  return (response.headers.get('content-type') || '').startsWith('text/html');
+}
+
+// The scripts and stylesheets a page's head loads: they change with a deploy (static-<hash>) or a page's own head block.
+function _headAssets(doc) {
+  return [...doc.head.querySelectorAll('script[src], link[rel="stylesheet"]')]
+    .map(el => el.getAttribute('src') || el.getAttribute('href'))
+    .join('\n');
+}
+
+// `method` is the request's; a response to one that GET can repeat is reloaded in full when its head differs.
+async function swapPage(response, method) {
   const url = response.url;
   const html = await response.text();
   const newDoc = new DOMParser().parseFromString(html, 'text/html');
+
+  // Swapping the body alone would keep the old head, so a page that needs other scripts or styles loads in full.
+  const repeatable = method.toUpperCase() === 'GET' || response.redirected;
+  if (repeatable && _headAssets(newDoc) !== _headAssets(document)) {
+    window.location.href = url;
+    return;
+  }
 
   document.body.replaceChildren(...newDoc.body.childNodes);
   document.title = newDoc.title;

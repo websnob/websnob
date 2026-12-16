@@ -28,7 +28,16 @@ With [monitoring]({{ '/guides/monitoring.html' | relative_url }}) on, every requ
 
 To find out why a query is slow, read its plan with `EXPLAIN ANALYZE` on a copy of real data (`websnob psql --env staging`), and add the index it's missing. [Querying]({{ '/guides/querying.html' | relative_url }}) covers indexes, counting and searching on large tables.
 
-In development, the `simulated_latency` layer delays every request, so you feel a slow network while you build, not after you ship.
+To feel a slow network while you build, not after you ship, add the `simulated_latency` layer, which delays every request by 200 to 400 ms, at the end of `router` in `blog/src/router.rs`, for development only:
+
+```rust
+let router = default_middleware(router, domain, APP.error_page);
+if cfg!(all(debug_assertions, not(test))) {
+    router.layer(middleware::from_fn(websnob::middlewares::simulated_latency))
+} else {
+    router
+}
+```
 
 ## One Query, Not One per Row
 
@@ -59,4 +68,30 @@ Add a `blog_load_tests` crate to the workspace, with a [Goose](https://book.goos
 $ cargo run --release -p blog_load_tests -- --host https://staging.blog.example --users 50 --run-time 5m
 ```
 
-Every deploy also runs it for 10 seconds with 2 users, as a smoke test: a deploy that breaks a main page, or makes it much slower, fails right away.
+Every deploy also runs it for 10 seconds with 2 users, as a smoke test: a deploy that breaks a main page, or makes it much slower, fails right away. The smoke test passes no `--host`, only `WEBSNOB_ENV`, so the load test finds the host itself, from the environment's `DOMAIN`. Read it with the `websnob_cli` crate, which reads the secrets without pulling in the database driver:
+
+```toml
+[dependencies]
+goose = "0.18"
+websnob_cli = { version = "0.3", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+```
+
+```rust
+#[tokio::main]
+async fn main() -> Result<(), GooseError> {
+    let host = format!("https://{}", websnob_cli::get("DOMAIN"));
+    GooseAttack::initialize()?
+        .set_default(GooseDefault::Host, host.as_str())?
+        .register_scenario(
+            scenario!("Browse books")
+                .register_transaction(transaction!(sign_in).set_on_start())
+                .register_transaction(transaction!(books)),
+        )
+        .execute()
+        .await?;
+    Ok(())
+}
+```
+
+`--host` on the command line still wins over the default.

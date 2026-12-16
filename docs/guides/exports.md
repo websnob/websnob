@@ -22,7 +22,9 @@ When the data is small, a few thousand rows at most, build the file in the handl
 
 ```rust
 pub fn export(auth: Auth<Member>, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
-    let loans = Permitted::loans(&auth).load::<Loan>(&mut *conn)?;
+    let loans = loans::table.filter(loans::member_id.eq(auth.id)).load::<Loan>(&mut *conn)?;
+    // Its route isn't a resource's, so it gives the verb.
+    auth.permits_verb(&loans, Verb::Index)?;
 
     // Writing to memory can't fail, so there's no error to handle.
     let mut writer = csv::Writer::from_writer(vec![]);
@@ -84,7 +86,9 @@ pub fn create(
     Query(filters): Query<IndexParams>,
     mut conn: DbConn,
 ) -> Result<impl IntoResponse, AppError> {
-    let export = NewLoanExport { library_id: auth.library_id, filters: json!(filters) }.create(&mut conn)?;
+    let new_export = NewLoanExport { library_id: auth.library_id, filters: json!(filters) };
+    auth.permit_verb(&new_export, Verb::Create)?;
+    let export = new_export.create(&mut conn)?;
 
     let export_id = export.id;
     websnob::db::run_in_background(&source, &mut conn, "loan_export", move |conn| {
@@ -107,7 +111,8 @@ Work in the background dies with the server, so a deploy or a restart in the mid
 
 ```rust
 pub fn show(auth: Auth<Librarian>, Path(id): Path<i64>, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
-    let export = Permitted::loan_exports(&auth).filter(loan_exports::id.eq(id)).first::<LoanExport>(&mut *conn)?;
+    let export = loan_exports::table.find(id).first::<LoanExport>(&mut *conn)?;
+    auth.permit_verb(&export, Verb::Show)?;
     Ok(Json(json!({ "status": export.status.as_str(), "error": export.error })))
 }
 ```
@@ -168,7 +173,8 @@ With several servers, or files kept for longer, upload the file to storage inste
 
 ```rust
 pub fn download(auth: Auth<Librarian>, Path(id): Path<i64>, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
-    let export = Permitted::loan_exports(&auth).filter(loan_exports::id.eq(id)).first::<LoanExport>(&mut *conn)?;
+    let export = loan_exports::table.find(id).first::<LoanExport>(&mut *conn)?;
+    auth.permit_verb(&export, Verb::Show)?;
     if export.status != LoanExportStatus::Ready {
         return Err(WebsnobError::NotFound.into());
     }
@@ -200,4 +206,4 @@ async fn test_export() {
 }
 ```
 
-Also test that an export leaves out what the user may not see, and that a failure marks the export `failed` with its error. To test the batching, lower the batch size in a test-only build, or write a few more rows than one batch holds.
+Also test that an export leaves out what the user may not see, and that a failure marks the export `failed` with its error. To test the batching, lower the batch size in a test-only build, like `const BATCH_SIZE: i64 = if cfg!(test) { 2 } else { 10_000 };`, and write a few more rows than one batch holds.

@@ -5,7 +5,7 @@ use websnob::date_ext::NaiveDateExt;
 
 use crate::schema;
 
-#[derive(Queryable, Selectable, Serialize)]
+#[derive(Queryable, Selectable, Identifiable, Serialize)]
 #[diesel(table_name = crate::schema::items)]
 #[diesel(check_for_backend(diesel::pg::Pg))]
 #[derive(Debug, PartialEq, Eq)]

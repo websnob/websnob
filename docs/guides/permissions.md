@@ -25,26 +25,33 @@ Websnob makes that mistake hard: permission rules live in one file, and a handle
 
 ## Rules in One Place
 
-Write the rules in `blog/src/permissions.rs`, as functions on a `Permit` type. Each takes a record and the user, and returns what the user may do with it:
+Write the rules in `blog_models/src/permissions.rs`, in one `permit_model!` block. Each arm names a model, binds it, and lists what the signed-in user may do with it:
 
 ```rust
-use websnob::permissions::Permissions;
+use websnob::permissions::Allow::*;
 
-pub struct Permit;
+use crate::models::{Book, NewBook, User};
 
-#[websnob::permit]
-impl Permit {
-    pub fn book(book: &Book, auth: &User) -> Permissions {
-        let is_owner = book.owner_id == auth.id;
-        Permissions::new()
-            .allow("read", is_owner || book.published)
-            .allow("write", is_owner)
-            .allow("delete", is_owner && !book.published)
+websnob::permit_model! {
+    (auth: &User) {
+        // Anyone may read a published book; only its owner changes it, and deletes it while it's a draft.
+        Book(book) => {
+            let is_owner = book.owner_id == auth.id;
+            let is_published = book.published_at.is_some();
+            let mut allowed = Vec::new();
+            if is_owner || is_published { allowed.extend([Index, Show]); }
+            if is_owner { allowed.push(Update); }
+            if is_owner && !is_published { allowed.push(Destroy); }
+            allowed
+        },
+        NewBook(book) => (book.owner_id == auth.id).then_some(Create),
     }
 }
 ```
 
-Because every rule is in one file, you can read who may do what without opening a single handler.
+An arm lists `Index`, `Show`, `Create`, `Update` and `Destroy`, or the shorthands `Read` (index and show), `Write` (create, update and destroy) and `All`. A form goes with what saving it does, so `New` is allowed wherever `Create` is, and `Edit` wherever `Update` is: a user never sees a form they can't send. An arm gives an array, a `Vec` or an `Option`, whichever reads best.
+
+The rules live in the models crate because they are implementations of a websnob trait for your models, which Rust only allows in the crate that defines them. Because every rule is in one file, you can read who may do what without opening a single handler.
 
 ## Checking in a Handler
 
@@ -53,61 +60,67 @@ Load the record, then check:
 ```rust
 pub fn edit(Path(id): Path<i64>, auth: Auth<User>, templates: Templates, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
     let book = books::table.find(id).first::<Book>(&mut *conn)?;
-    Permit::book(&book, &auth).check("write")?;
+    auth.permit(&book)?;
 
     Ok(templates.html("books/edit.html", json!({ "book": book })))
 }
 ```
 
-`check` answers with a 403 when the user may not. Check before you change anything: in `update` and `destroy`, load and check first, then write.
+`auth.permit` takes the verb from the route: every route `resources` and `resource` add carries its action, here `Edit`. It answers with a 404 when the user may not even see the record, so they can't tell it exists, and with a 403 when they may see it but not do this. Check before you change anything: in `update` and `destroy`, load and check first, then write.
 
-To check a record before it exists, give it a rule of its own and check the values from the form, so a user can't create a book in someone else's name:
+A record that doesn't exist yet is checked as the model it will be inserted as. Don't take the owner from the form: set it from the signed-in user, with `form.into_new(auth.id)`, so a user can't create a book in someone else's name. See [Models and Diesel]({{ '/guides/models.html' | relative_url }}).
 
 ```rust
-pub fn new_book(book: &NewBook, auth: &User) -> Permissions {
-    Permissions::new().allow("write", book.owner_id == auth.id)
-}
+let new_book = form.into_new(auth.id);
+auth.permit(&new_book)?;
+new_book.create(&mut *conn)?;
 ```
 
-To show or hide a button, pass the answer to the template:
+The `new` page checks the same rule, with an empty book for the user:
 
 ```rust
-let permissions = Permit::book(&book, &auth);
-permissions.check("read")?;
-Ok(templates.html("books/show.html", json!({ "book": book, "can_delete": permissions.can("delete") })))
+auth.permit(&NewBook { owner_id: auth.id, ..Default::default() })?;
+```
+
+A route added with `.route(...)` has no action of its own, so `auth.permit` answers with an error that says so. Give the verb there instead:
+
+```rust
+auth.permit_verb(&export, Verb::Show)?;
+```
+
+`permit_verb`, `permits_verb` and `can` come from the `Authable` trait, so a handler using them imports `websnob::auth::Authable`, and `websnob::permissions::Verb`.
+
+## Showing a Button
+
+To show or hide a button, ask the rule with `can`, which doesn't count as the request's check:
+
+```rust
+auth.permit(&book)?;
+Ok(templates.html("books/show.html", json!({ "book": book, "can_delete": auth.can(&book, Verb::Destroy) })))
 ```
 
 Hiding the button is only for the user's sake. The `destroy` handler still checks.
 
 ## Lists
 
-A list can't check each record after loading it: pagination and counts would be wrong. Instead, start the query from a function that returns only the records the user may see. Put these on a `Permitted` type in the same file:
-
-```rust
-pub struct Permitted;
-
-#[websnob::permit]
-impl Permitted {
-    pub fn books(auth: &User) -> books::BoxedQuery<'static, Pg> {
-        books::table.filter(books::owner_id.eq(auth.id)).into_boxed()
-    }
-}
-```
+Load only what the user may see, with the same condition the rule has, and check the page with `permits`:
 
 ```rust
 pub fn index(Query(params): Query<IndexParams>, auth: Auth<User>, templates: Templates, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
-    let books = Permitted::books(&auth)
+    let books = books::table
+        .filter(books::owner_id.eq(auth.id).or(books::published_at.is_not_null()))
         .filter(books::title.ilike(format!("%{}%", params.search)))
         .load::<Book>(&mut *conn)?;
+    auth.permits(&books)?;
     ...
 }
 ```
 
-Anything filtered or sorted afterwards stays within what the user may see.
+The filter is what keeps the others' drafts out, and pagination and counts right. `permits` checks every record on the page against the rule, so a filter that lets too much through answers with a 403 rather than showing it. An empty page passes.
 
 ## Forgetting Is an Error
 
-The `#[websnob::permit]` attribute marks the request as checked whenever one of its functions is called. The `ensure_permissions_checked` layer refuses a response from a handler that called none. A new app has it on every signed-in route, with a `permissions.rs` whose rules let every signed-in user at every item; change them when your records get owners:
+`permit`, `permits` and their `_verb` forms mark the request as checked. The `ensure_permissions_checked` layer refuses a response from a handler that called none. A new app has it on every signed-in route, with rules that let every signed-in user read and change every item; change them when your records get owners:
 
 ```rust
 let authenticated = Router::new()
@@ -116,38 +129,40 @@ let authenticated = Router::new()
     .layer(middleware::from_fn_with_state(state.clone(), authenticate_session::<User>));
 ```
 
-If a handler answers with a page or a redirect without calling any rule, the user gets a 403 with "Permission check not performed." instead. A new handler with no check fails the first time a test calls it, not after someone has seen data they shouldn't.
-
-When a page really is open to every signed-in user, say so explicitly by calling a rule and marking it checked:
-
-```rust
-Permit::new_book(&book, &auth).checked();
-```
-
-`checked` records the check without refusing anything. Use it only where everyone may see the page, like an empty form: the request that saves it still checks.
+If a handler answers with a page or a redirect without checking, the user gets a 403 with "Permission check not performed." instead. A new handler with no check fails the first time a test calls it, not after someone has seen data they shouldn't.
 
 ## Testing Permissions
 
-For every handler that loads a record by id, test that another user's record is refused:
+For every handler that loads a record by id, test that another user's record is refused. `test_config.rs` has two helpers for this: `user(&mut app)` is the user `app.login("user")` signs in as, and `other_user(&mut app)` creates a user no test signs in as:
 
 ```rust
+use crate::test_config::{TestApp, other_user, user};
+
 #[tokio::test]
-async fn test_cannot_edit_another_users_book() {
+async fn test_cannot_edit_another_users_draft() {
     let mut app = TestApp::new().await;
-    let book = NewBook { owner_id: other_user(&mut app).id, ..Default::default() }
+    let owner_id = other_user(&mut app).id;
+    let book = NewBook { owner_id, published_at: None, ..Default::default() }
         .create(&mut app.conn())
         .unwrap();
 
     app.login("user").get(&format!("/books/{}/edit", book.id)).await;
-    assert_eq!(app.status(), 403);
+    assert_eq!(app.status(), 404);
 }
 ```
+
+Books the signed-in user owns, the ones most tests need, take `owner_id: user(&mut app).id`.
 
 And for lists, test that another user's records don't appear:
 
 ```rust
 app.login("user").get("/books").await;
-assert!(!app.has_text(&other_users_book.title));
+assert!(!app.has_text(&other_users_draft.title));
 ```
 
-The rules themselves are plain functions, so test the subtle ones directly too, like which states of a book allow deleting it.
+The rules are plain trait implementations, so test the subtle ones directly too, with `can`, like which states of a book allow deleting it:
+
+```rust
+assert!(owner.can(&draft, Verb::Destroy));
+assert!(!owner.can(&published, Verb::Destroy));
+```

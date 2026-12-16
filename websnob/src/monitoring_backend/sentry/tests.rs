@@ -18,11 +18,12 @@ use tower::ServiceExt;
 
 use super::testing::capturing_hub;
 use super::{Sentry, monitor_slug};
-use crate::auth::Authable;
+use crate::auth::{Authable, BearerAuthable, SessionAuthable};
 use crate::db::{ConnSource, DbConn, build_pool, create_pool};
 use crate::error::WebsnobError;
 use crate::middlewares::{authenticate_bearer, authenticate_session};
 use crate::monitoring_backend::{IntervalUnit, JobSchedule, Monitoring, QuerySpans};
+use crate::session::{SignIn, cookie_value};
 
 const HOURLY: JobSchedule = JobSchedule {
     every: 1,
@@ -31,9 +32,9 @@ const HOURLY: JobSchedule = JobSchedule {
 
 fn test_url() -> String {
     crate::secrets::set_env(crate::secrets::Env::Test);
-    let url = crate::secrets::get("DATABASE_URL");
-    crate::db::find_or_create_database(&url);
-    url
+    let database = crate::db::database();
+    crate::db::find_or_create_database(&database);
+    database.connection_string()
 }
 
 fn run_query() -> &'static str {
@@ -121,23 +122,40 @@ fn a_panicking_handler_fails_the_request_transaction() {
 
 // ── Users ─────────────────────────────────────────────────────────────────────
 
-/// Accepts the token "good" as authable 7, without touching the database.
-#[derive(Clone)]
-struct Tester;
+/// Accepts the token "good", and any session signed in as a Tester, as authable 7, without touching the database.
+#[derive(Clone, diesel::QueryableByName)]
+struct Tester {
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    id: i64,
+}
 
 impl Authable for Tester {
     const AUTHABLE_TYPE: &'static str = "Tester";
 
+    fn authable_id(&self) -> i64 {
+        self.id
+    }
+}
+
+impl BearerAuthable for Tester {
     fn authenticate(token: &str, _conn: &mut PgConnection) -> Result<Self, WebsnobError> {
         if token == "good" {
-            Ok(Tester)
+            Ok(Tester { id: 7 })
         } else {
             Err(WebsnobError::Unauthorized)
         }
     }
+}
 
-    fn authable_id(&self) -> i64 {
-        7
+impl SessionAuthable for Tester {
+    const TABLE: &'static str = "unused";
+
+    fn session_epoch(&self) -> i64 {
+        0
+    }
+
+    fn find_signed_in(_sign_in: &SignIn, _conn: &mut PgConnection) -> Result<Self, WebsnobError> {
+        Ok(Tester { id: 7 })
     }
 }
 
@@ -188,14 +206,22 @@ fn a_bearer_request_reports_its_authable() {
 
 #[test]
 fn a_session_request_reports_its_authable() {
+    crate::secrets::set_env(crate::secrets::Env::Test);
     let request = Request::builder()
         .uri("/")
-        .header("cookie", "session=good")
+        .header(
+            "cookie",
+            format!("session={}", cookie_value(SignIn::of(&Tester { id: 7 }))),
+        )
         .body(Body::empty())
         .unwrap();
 
     let (status, user) = send(
-        |router, source| router.layer(from_fn_with_state(source, authenticate_session::<Tester>)),
+        |router, source| {
+            router
+                .layer(from_fn_with_state(source, authenticate_session::<Tester>))
+                .layer(axum::middleware::from_fn(crate::session::session))
+        },
         request,
     );
 
@@ -509,7 +535,7 @@ fn a_timed_out_request_is_an_error_grouped_by_its_route() {
         status = Some(runtime.block_on(router.oneshot(request)).unwrap().status());
     });
 
-    assert_eq!(status, Some(StatusCode::REQUEST_TIMEOUT));
+    assert_eq!(status, Some(StatusCode::SERVICE_UNAVAILABLE));
     assert_eq!(events.len(), 1, "expected exactly one event: {events:?}");
     assert_eq!(
         events[0].message.as_deref(),

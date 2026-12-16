@@ -20,7 +20,7 @@ After reading this guide, you will know:
 
 Every page loads `websnob.js`, the only JavaScript Websnob ships for every app. It makes a server-rendered app feel quick:
 
-* **Links** to your own site are fetched in the background. When the new page arrives, its `<body>` replaces the current one, and the URL and title are updated. The `<head>` stays, so styles and scripts aren't loaded again.
+* **Links** to your own site are fetched in the background. When the new page arrives, its `<body>` replaces the current one, and the URL and title are updated. The `<head>` stays, so styles and scripts aren't loaded again. When the new page's `<head>` loads other scripts or stylesheets, as after a deploy or on a page with a head block of its own, it is loaded in full instead. A link that answers with something other than HTML, like JSON or a file, is left to the browser.
 * **Forms** are submitted the same way. A redirect loads the next page; a 422 shows the errors in the form. See [Forms]({{ '/guides/forms.html' | relative_url }}).
 * **Back and forward** work as usual: Websnob fetches the page for the URL and swaps it in.
 * **A loading bar** appears at the top of the page while a request is in flight.
@@ -33,7 +33,7 @@ Websnob leaves a link alone, and lets the browser handle it, when:
 
 * it goes to another site,
 * it has `target="_blank"`,
-* the user holds Cmd or Ctrl to open it in a new tab,
+* the user holds Cmd, Ctrl, Shift or Alt, to open it in a new tab or window, or to download it,
 * it has the `data-no-fetch` attribute.
 
 Use `data-no-fetch` for downloads and anything else that isn't an HTML page:
@@ -44,11 +44,13 @@ Use `data-no-fetch` for downloads and anything else that isn't an HTML page:
 
 ## Your Own JavaScript
 
-Put it in a file in `blog/static/`, and load it from the layout's `<head>` with `defer`:
+Put it in a file in `blog/static/`, and load it from the layout's `<head>` with `defer`, after `websnob.js`:
 
 ```html
-<script src="/static/blog.js" defer></script>
+{% raw %}<script src="/static{{ git_hash_suffix }}/blog.js" defer></script>{% endraw %}
 ```
+
+`git_hash_suffix` lets browsers cache the file for a year; see [Caching](#caching) below.
 
 Never put a `<script>` block in a template. A file can be cached, and reviewed in one place.
 

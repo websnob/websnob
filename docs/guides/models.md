@@ -123,13 +123,13 @@ pub struct NewBook {
 #[diesel(table_name = books)]
 pub struct UpdateBook {
     pub title: Option<String>,
-    pub published_at: Option<DateTime<Utc>>,
+    pub published_at: Option<Option<DateTime<Utc>>>,
 }
 ```
 
 * `Book` has every column, in the table's order. `Serialize` lets you pass it to a template or return it as JSON.
 * `NewBook` leaves out what the database fills in: `id` and `created_at`.
-* `UpdateBook` makes every field an `Option`. A field that is `None` leaves its column unchanged, so an update can change some fields and not others.
+* `UpdateBook` makes every field an `Option`. A field that is `None` leaves its column unchanged, so an update can change some fields and not others. A nullable column gets an `Option<Option<T>>`, so that `Some(None)` can set it to `NULL`.
 
 Column types map to Rust types like this:
 
@@ -157,6 +157,7 @@ pub struct BookForm {
     #[garde(length(min = 1, max = 200))]
     pub title: String,
     #[garde(skip)]
+    #[serde(default, deserialize_with = "websnob::deserialize::empty_string_as_none")]
     pub published_on: Option<NaiveDate>,
 }
 
@@ -165,8 +166,8 @@ pub struct UpdateBookForm {
     #[garde(inner(length(min = 1, max = 200)))]
     pub title: Option<String>,
     #[garde(skip)]
-    #[serde(default)]
-    pub published_on: Option<NaiveDate>,
+    #[serde(default, deserialize_with = "websnob::deserialize::empty_or_null_as_none_nested")]
+    pub published_on: Option<Option<NaiveDate>>,
 }
 
 // Books have no time zone of their own, so their days are UTC days.
@@ -182,16 +183,25 @@ impl BookForm {
 
 impl UpdateBookForm {
     pub fn into_update(self) -> UpdateBook {
-        UpdateBook { title: self.title, published_at: self.published_on.map(_start_of_utc_day) }
+        UpdateBook { title: self.title, published_at: self.published_on.map(|day| day.map(_start_of_utc_day)) }
     }
 }
 ```
 
+A date input left empty sends `""`, which isn't a date. `empty_string_as_none` reads it as `None`; in the update form, `empty_or_null_as_none_nested` reads it as `Some(None)`, which clears the date, while a field that isn't sent at all stays `None` and leaves it alone. See [Forms]({{ '/guides/forms.html' | relative_url }}).
+
 A handler receives the form, which is deserialized and validated before the handler runs, and turns it into the model:
 
 ```rust
-pub fn create(jar: CookieJar, mut conn: DbConn, JsonOrForm(form): JsonOrForm<BookForm>) -> Result<Response, AppError> {
-    form.into_new().create(&mut *conn)?;
+pub fn create(
+    jar: CookieJar,
+    auth: Auth<User>,
+    mut conn: DbConn,
+    JsonOrForm(form): JsonOrForm<BookForm>,
+) -> Result<Response, AppError> {
+    let new_book = form.into_new();
+    auth.permit(&new_book)?;
+    new_book.create(&mut *conn)?;
     Ok(redirect_with_flash(jar, "/books", "Book created."))
 }
 ```
@@ -223,8 +233,9 @@ A handler gets a database connection by taking a `DbConn` argument. Pass it to D
 ```rust
 use websnob::db::DbConn;
 
-pub fn show(Path(id): Path<i64>, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
+pub fn show(Path(id): Path<i64>, auth: Auth<User>, mut conn: DbConn) -> Result<impl IntoResponse, AppError> {
     let book = books::table.find(id).first::<Book>(&mut *conn)?;
+    auth.permit(&book)?;
     Ok(Json(book))
 }
 ```

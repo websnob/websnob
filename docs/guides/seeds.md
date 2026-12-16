@@ -22,7 +22,7 @@ Seeds live in `blog/src/seeds/`, one function each:
 | Seed | Runs | For |
 |---|---|---|
 | `dev_seed` | When you run `websnob seed` | Example data to click around in while developing |
-| `test_seed` | Once per test connection, before the first test | The accounts and sessions tests sign in as |
+| `test_seed` | Once per test connection, before the first test | The accounts tests sign in as |
 | `prod_seed` | On every start in production and staging | Records the app can't work without |
 | `manual` seeds | When you run them by hand | Large or one-off imports |
 
@@ -51,25 +51,36 @@ $ websnob seed
 
 ## Tests
 
-Tests run in parallel, each on one of the pool's connections. `test_seed` runs once for each connection, with its index, and creates that connection's own accounts and sessions:
+Tests run in parallel, each on one of the pool's connections. `test_seed` runs once for each connection, with its index, and creates that connection's own accounts:
 
 ```rust
 pub fn test_seed(conn: &mut PgConnection, index: usize) {
-    let password_hash = websnob::bcrypt::hash("password");
-
-    let user = diesel::insert_into(users::table)
-        .values(&NewUser { username: &format!("user-{index}"), password_hash: &password_hash })
-        .get_result::<User>(conn)
+    let password_hash = websnob::bcrypt::hash(SEED_PASSWORD);
+    NewUser { username: &format!("user-{index}"), password_hash: &password_hash }
+        .create(conn)
         .expect("Failed to seed test user");
-
-    diesel::insert_into(sessions::table)
-        .values(&NewSession { authable_id: user.id, authable_type: "User", token: &format!("user-token-{index}") })
-        .execute(conn)
-        .expect("Failed to seed test session");
 }
 ```
 
-`app.login("user")` then signs the test in with the session token `user-token-{index}`, without a request. Add an account and a session for each kind of user your app has, like `admin`, and an API token for each API client. Tests on different connections never share an account, so they can't change each other's data.
+The `seed` function in `test_config.rs` is what the tests call, so once `test_seed` has moved to `seeds/`, that function only calls it:
+
+```rust
+fn seed(conn: &mut PgConnection, index: usize) {
+    crate::seeds::test_seed(conn, index);
+}
+```
+
+Next to it, `sign_in` says which seeded account each name in `app.login(name)` is:
+
+```rust
+fn sign_in(conn: &mut PgConnection, index: usize, name: &str) -> SignIn {
+    assert_eq!(name, "user", "the test seed has only `user`");
+    let user = users::table.filter(users::username.eq(format!("user-{index}"))).select(User::as_select()).first(conn).unwrap();
+    SignIn::of(&user)
+}
+```
+
+`app.login("user")` then puts a session cookie signed in as `user-{index}` on the test's requests, without a request of its own. Add an account for each kind of user your app has, like `admin`, with its name in `sign_in`, and an API token for each API client. Tests on different connections never share an account, so they can't change each other's data.
 
 Keep the test seed to what most tests need. Records a single test needs, it creates itself; see [Testing Websnob Applications]({{ '/guides/testing.html' | relative_url }}).
 
@@ -78,9 +89,12 @@ Keep the test seed to what most tests need. Records a single test needs, it crea
 Run `prod_seed` from the `before_serve` of your `AppState`, which the server calls once on every start, before it serves:
 
 ```rust
-fn before_serve(&self, database_url: &str) {
+use diesel::{Connection, PgConnection};
+use websnob::secrets::Env;
+
+fn before_serve(&self, connection_string: &str) {
     if matches!(websnob::secrets::env(), Env::Prod | Env::Staging) {
-        let mut conn = PgConnection::establish(database_url).expect("Failed to connect to database");
+        let mut conn = PgConnection::establish(connection_string).expect("Failed to connect to database");
         crate::seeds::prod_seed(&mut conn);
     }
 }
@@ -112,9 +126,9 @@ An import of a city's map data, or a year of example records for a demo, is too 
 
 ```rust
 fn main() {
-    let database_url = websnob::secrets::get("DATABASE_URL");
+    let connection_string = websnob::db::database().connection_string();
     let seed_name = std::env::args().nth(1).expect("Usage: manual_seed <seed_name>");
-    let mut conn = PgConnection::establish(&database_url).expect("Failed to connect to database");
+    let mut conn = PgConnection::establish(&connection_string).expect("Failed to connect to database");
 
     match seed_name.as_str() {
         "demo_library" => blog::seeds::manual::demo_library(&mut conn),

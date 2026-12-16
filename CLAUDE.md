@@ -17,11 +17,12 @@ For local day boundaries (a day's midnight, the next day's, the end of the previ
 Always use SQL:2003 identity columns (`BIGINT GENERATED ALWAYS AS IDENTITY`) for primary keys, never SERIAL/BIGSERIAL.
 DO NOT modify schema.sql directly, from project root use `dbmate up` to update schema.sql
 DO NOT modify schema.rs directly, from project root, use `diesel print-schema --config-file <app>_models/diesel.toml > <app>_models/src/schema.rs`
-No need to apply the migrations to the test database, the test suite does it automatically before running tests.
+No need to apply the migrations to the test database: every test run rebuilds it from schema.sql, once, before the first test.
 
 Do not attempt to verify your implementation by checking in a real browser - ask me to do this for you if needed.
 
-You can assume postgres is running locally on `psql -h 127.0.0.1 -d websnob_dev -c "select 1"` should work.
+Each app's databases are named after the project: `<app>_dev`, `<app>_test`, `<app>_staging` and `<app>_prod`.
+You can assume postgres is running locally: `psql -h 127.0.0.1 -d <app>_dev -c "select 1"` should work.
 
 Never add <script> tags to Tera templates, always use static js files (`<app>/static/*` for an app, websnob/static/* for the framework).
 
@@ -29,16 +30,23 @@ Both websnob/static/websnob.js and pagesnob implement the same mechanisms, kept 
 
 Any helper methods in handlers that are not actual routes should be prefixed with an underscore. Helpers should be short - otherwise we need to move inline in a router methods, or to a shared service.
 
-Keep the framework crates (`websnob`, `websnob_macros`, `websnob_build`, `websnob_cli`, `pagesnob`, `demo`, `demo_models`) free of any app's names and domain vocabulary: they are open source, the apps are not. Use `myapp`/`app` and generic examples (users, items) instead.
+Keep the framework crates (`websnob`, `websnob_build`, `websnob_cli`, `pagesnob`, `demo`, `demo_models`) free of any app's names and domain vocabulary: they are open source, the apps are not. Use `myapp`/`app` and generic examples (users, items) instead.
 
 ## Deploying
 
 Deploys go through the `websnob` CLI (`cargo run -q -p websnob_cli -- [--project <app>] deploy`). It works for any app in the workspace by convention; each app's optional `<app>/websnob.toml` sets only the SSH user and key, whether it has staging, and the build target. See websnob_cli/README.md for the conventions.
 
+## Publishing the framework
+
+The framework is published from this private repo, never by pushing it: the apps must stay out.
+1. Bump `version` in `websnob`, `pagesnob`, `websnob_build` and `websnob_cli`'s Cargo.toml, and the `version` of websnob's path dependencies on `websnob_cli` and `pagesnob`; minor for breaking changes while 0.x. Update the versions shown in docs/guides/installing.md and docs/guides/performance.md, and commit as "Release x.y.z".
+2. `./publish-github.sh --push -m "Release x.y.z"` exports HEAD's framework paths to `../websnob-public`, rejects private names, runs the export's tests and pushes to github.com/websnob/websnob.
+3. `./publish-crates.sh --dry-run`, then `./publish-crates.sh`, publishes the crates to crates.io with the demo bundled as `websnob new`'s template. It refuses a dirty tree, so stash any app changes first.
+
 ## Architecture
 
 **Framework crates:**
-- `websnob/`, `websnob_macros/` — the framework (static files for it in `websnob/static/`)
+- `websnob/` — the framework (static files for it in `websnob/static/`)
 - `pagesnob/` — HTML parsing library for integration tests
 - `websnob_build/` — dependency-free helpers for apps' `build.rs` (`websnob_build::git_hash()`)
 - `websnob_cli/` — the `websnob` CLI: deploys, secrets, databases
@@ -58,7 +66,7 @@ Tests use a shared connection pool (8 slots) with per-test transaction rollback 
 
 ```rust
 let app = TestApp::new().await; // db conn, app with seeded test user
-let resp = app.login().get("/items").await;   // `login` Sets session cookie, `get` make a HTTP request
+let resp = app.login("user").get("/items").await;   // `login` Sets session cookie, `get` make a HTTP request
 assert_eq!(resp.status, 200);
 ```
 
@@ -70,8 +78,9 @@ assert_eq!(resp.status, 200);
 2. Add model in `src/models/` with `garde::Validate` derive
 3. Add handler in `src/handlers/` with CRUD actions
 4. Register routes in `src/router.rs` using the resource DSL
-5. Add constraint mappings in `src/app_error.rs`
-6. Create Tera templates in `views/<resource>/`
+5. Give its models an arm in `<app>_models/src/permissions.rs` (`permit_model!`); each handler calls `auth.permit`/`auth.permits`
+6. Add constraint mappings in `src/app_error.rs`
+7. Create Tera templates in `views/<resource>/`
 
 ## Secrets System
 
@@ -85,7 +94,7 @@ Never commit MASTER_KEY or a decrypted copy of the secrets.
 
 ## Conventions
 
-- Models are singular (`Item`, `User`, `Session`)
+- Models are singular (`Item`, `User`)
 - Validation errors return 422 with field-level messages
-- Auth: session-based with 64-char hex tokens stored in DB (revokable)
+- Auth: encrypted cookie sessions (`websnob::session`), revoked by bumping the account's `session_epoch`; permissions in one `permit_model!` block per app
 - Security defaults are always on: host validation, HSTS, secure cookies, CORS, timeouts
